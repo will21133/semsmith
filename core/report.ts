@@ -1,0 +1,223 @@
+// Results as text and tables for a paper, in English or Chinese, and an R (lavaan) script that reproduces the analysis.
+import { APP_VERSION, type Model, type Options, type Project } from './model.ts';
+import type { Effect, Estimate, FitIndices, Result } from './results.ts';
+import type { Invariance } from './invariance.ts';
+import { writeSyntax } from './syntax.ts';
+
+export type Lang = 'en' | 'zh';
+export interface Table {
+  title: string;
+  rows: string[][];
+  note?: string;
+}
+
+export const num = (v: number | null | undefined, d = 3) => (v === null || v === undefined || !Number.isFinite(v) ? '–' : (v < 0 && Number(Math.abs(v).toFixed(d)) !== 0 ? '−' : '') + Math.abs(v).toFixed(d));
+/** Values that cannot exceed 1 are written without the leading zero (APA). */
+export const num1 = (v: number | null | undefined, d = 2) => num(v, d).replace(/^(−?)0\./, '$1.');
+export const pText = (p: number | null | undefined) => (p === null || p === undefined ? '–' : p < 0.001 ? '< .001' : num1(p, 3));
+const pEq = (p: number | null) => (p === null ? '' : p < 0.001 ? 'p < .001' : `p = ${num1(p, 3)}`);
+
+/** Usual cut-offs, with the wording kept to what they are: conventions. */
+export interface Verdict {
+  key: 'chisq' | 'cfi' | 'tli' | 'rmsea' | 'srmr' | 'chisqDf';
+  value: number;
+  level: 'good' | 'ok' | 'poor';
+  rule: string;
+}
+export function verdicts(f: FitIndices): Verdict[] {
+  if (f.df <= 0) return [];
+  const s = f.scaled;
+  const out: Verdict[] = [];
+  const up = (key: Verdict['key'], v: number | null, good: number, ok: number) => v !== null && out.push({ key, value: v, level: v >= good ? 'good' : v >= ok ? 'ok' : 'poor', rule: `≥ ${num1(good)} / ≥ ${num1(ok)}` });
+  const dn = (key: Verdict['key'], v: number | null, good: number, ok: number, d = 2) => v !== null && out.push({ key, value: v, level: v <= good ? 'good' : v <= ok ? 'ok' : 'poor', rule: d ? `≤ ${num1(good, d)} / ≤ ${num1(ok, d)}` : `≤ ${good} / ≤ ${ok}` });
+  dn('chisqDf', s ? s.chisq / f.df : f.chisqDf, 3, 5, 0);
+  up('cfi', s ? s.cfi : f.cfi, 0.95, 0.9);
+  up('tli', s ? s.tli : f.tli, 0.95, 0.9);
+  dn('rmsea', s ? s.rmsea : f.rmsea, 0.06, 0.08);
+  dn('srmr', f.srmr, 0.08, 0.1);
+  return out;
+}
+
+export function fitSentence(r: Result, lang: Lang): string {
+  const f = r.fit;
+  const s = f.scaled;
+  if (f.df === 0) return lang === 'zh' ? '模型为饱和模型（自由度为 0），无法检验拟合。' : 'The model is saturated (df = 0), so its fit cannot be tested.';
+  const X = s ? s.chisq : f.chisq;
+  const p = s ? s.p : f.p;
+  const c = s ? s.cfi : f.cfi;
+  const t = s ? s.tli : f.tli;
+  const m = s ? s.rmsea : f.rmsea;
+  const lo = s ? s.rmseaLo : f.rmseaLo;
+  const hi = s ? s.rmseaHi : f.rmseaHi;
+  const chi = s ? 'SBχ²' : 'χ²';
+  const core = `${chi}(${f.df}${lang === 'zh' ? '' : `, N = ${f.n}`}) = ${num(X, 2)}, ${pEq(p)}, CFI = ${num1(c, 3)}, TLI = ${num1(t, 3)}, RMSEA = ${num1(m, 3)}, 90% CI [${num1(lo, 3)}, ${num1(hi, 3)}], SRMR = ${num1(f.srmr, 3)}`;
+  if (lang === 'zh') return `模型拟合指标为：${core.replace(/, /g, '，').replace(/\[(.+?)，(.+?)\]/, '[$1, $2]')}（N = ${f.n}）。`;
+  return `The model fit was ${core}.`;
+}
+
+const estimatorText = (r: Result, o: Options, lang: Lang) => {
+  const zh = lang === 'zh';
+  if (r.estimator === 'mlm') return zh ? '稳健最大似然法（Satorra–Bentler 校正 χ² 和稳健标准误）' : 'robust maximum likelihood (Satorra–Bentler scaled χ² and robust standard errors)';
+  if (r.estimator === 'fiml') return zh ? '全信息最大似然法（FIML），利用所有不完整的个案' : 'full information maximum likelihood (FIML), which uses incomplete cases';
+  void o;
+  return zh ? '最大似然法' : 'maximum likelihood';
+};
+
+/** A methods and results paragraph with the numbers filled in. */
+export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Result, lang: Lang): string {
+  const zh = lang === 'zh';
+  const out: string[] = [];
+  const o = p.options;
+  const lat = m.nodes.filter((n) => n.kind === 'latent').length;
+  const reg = m.edges.some((e) => e.kind === 'reg');
+  const kind = zh ? (lat ? (reg ? '结构方程模型' : '验证性因子分析') : '路径分析') : lat ? (reg ? 'structural equation model' : 'confirmatory factor analysis') : 'path analysis';
+  if (!r.converged || r.notes.some((n) => n.code === 'unidentified')) return zh ? '这个模型没有得到可用的解（未收敛或不可识别），不能写进论文。请先修改模型。' : 'This model has no usable solution (it did not converge or is not identified), so there is nothing to report. Revise the model first.';
+  out.push(
+    zh
+      ? `使用 Semsmith ${APP_VERSION} 进行${kind}，采用${estimatorText(r, o, lang)}估计（N = ${r.n}${r.dropped ? `，另有 ${r.dropped} 行因缺失值未纳入` : ''}）。${fitSentence(r, lang)}`
+      : `We fitted a ${kind} in Semsmith ${APP_VERSION} using ${estimatorText(r, o, lang)} (N = ${r.n}${r.dropped ? `; ${r.dropped} rows with missing values were excluded` : ''}). ${fitSentence(r, lang)}`,
+  );
+  const bad = r.notes.filter((n) => n.code === 'heywood' || n.code === 'latentnpd');
+  for (const b of bad) out.push(zh ? `注意：${b.zh}` : `Note: ${b.en}`);
+  const loads = r.estimates.filter((e) => e.role === 'loading' && e.std !== null);
+  if (loads.length) {
+    const s = loads.map((e) => e.std!);
+    const lo = Math.min(...s);
+    const hi = Math.max(...s);
+    const free = loads.filter((e) => e.free && e.p !== null);
+    const sig = free.every((e) => e.p! < 0.001) ? (zh ? '，均显著（p < .001）' : ', all p < .001') : free.every((e) => e.p! < 0.05) ? (zh ? '，均显著（p < .05）' : ', all p < .05') : '';
+    out.push(zh ? `标准化因子载荷在 ${num1(lo)} 到 ${num1(hi)} 之间${free.length ? sig : ''}。` : `Standardised loadings ranged from ${num1(lo)} to ${num1(hi)}${free.length ? sig : ''}.`);
+  }
+  const rel = r.reliability.filter((x) => x.cr !== null);
+  if (rel.length) out.push(zh ? `组合信度（CR）为 ${rel.map((x) => `${x.factor} ${num1(x.cr)}`).join('、')}；平均方差提取量（AVE）为 ${rel.map((x) => `${x.factor} ${num1(x.ave)}`).join('、')}。` : `Composite reliability was ${rel.map((x) => `${num1(x.cr)} for ${x.factor}`).join(', ')}; average variance extracted was ${rel.map((x) => `${num1(x.ave)} for ${x.factor}`).join(', ')}.`);
+  const regs = r.estimates.filter((e) => e.role === 'regression' && e.free);
+  if (regs.length) {
+    const one = (e: Estimate) => `${e.rhs} → ${e.lhs}: β = ${num1(e.std)}, B = ${num(e.est, 2)}, SE = ${num(e.se, 2)}, ${pEq(e.p)}`;
+    out.push(zh ? `结构路径：${regs.map(one).join('；')}。` : `Structural paths: ${regs.map(one).join('; ')}.`);
+  }
+  const spec = r.effects.filter((e) => e.kind === 'specific' && e.path!.length > 2);
+  const def = r.effects.filter((e) => e.kind === 'defined');
+  const eff = [...spec.slice(0, 12), ...def];
+  if (eff.length) {
+    const lvl = Math.round(r.ciLevel * 100);
+    const one = (e: Effect) => {
+      const iv = e.boot ? `[${num(e.boot.lo, 3)}, ${num(e.boot.hi, 3)}]` : `[${num(e.lo, 3)}, ${num(e.hi, 3)}]`;
+      return `${e.kind === 'defined' ? e.path![0] : e.path!.join(' → ')} = ${num(e.est, 3)}, ${lvl}% CI ${iv}`;
+    };
+    const how = r.bootstrap ? (zh ? `偏差校正的自助法区间，${r.bootstrap.used} 次重复抽样` : `bias-corrected bootstrap intervals, ${r.bootstrap.used} resamples`) : zh ? 'Delta 法（正态近似）区间；间接效应建议改用自助法' : 'delta-method (normal) intervals; bootstrap intervals are preferable for indirect effects';
+    out.push(zh ? `间接效应与自定义参数（${how}）：${eff.map(one).join('；')}。` : `Indirect effects and defined parameters (${how}): ${eff.map(one).join('; ')}.`);
+  }
+  const struct = r.r2.filter((x) => regs.some((e) => e.lhs === x.name));
+  if (struct.length) out.push(zh ? `解释的方差：${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join('，')}。` : `Variance explained: ${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join(', ')}.`);
+  return out.join(zh ? '' : ' ');
+}
+
+export function tables(r: Result, lang: Lang): Table[] {
+  const zh = lang === 'zh';
+  const T = (en: string, z: string) => (zh ? z : en);
+  const out: Table[] = [];
+  const f = r.fit;
+  const s = f.scaled;
+  const lvl = `${Math.round(r.ciLevel * 100)}% CI`;
+  const boot = !!r.bootstrap;
+  const iv = (lo: number | null | undefined, hi: number | null | undefined, d = 3) => (lo === null || lo === undefined || !Number.isFinite(lo) ? '–' : `[${num(lo, d)}, ${num(hi, d)}]`);
+  if (f.df > 0) {
+    const head = ['χ²', 'df', 'p', 'χ²/df', 'CFI', 'TLI', 'RMSEA', '90% CI', 'SRMR', 'AIC', 'BIC'];
+    const row = (X: number, p: number | null, c: number | null, t: number | null, m: number | null, lo: number | null, hi: number | null) => [num(X), String(f.df), pText(p), num(X / f.df, 2), num1(c, 3), num1(t, 3), num1(m, 3), `[${num1(lo, 3)}, ${num1(hi, 3)}]`, num1(f.srmr, 3), num(f.aic, 1), num(f.bic, 1)];
+    out.push({
+      title: T('Model fit', '模型拟合'),
+      rows: s ? [['', ...head], [T('ML', 'ML'), ...row(f.chisq, f.p, f.cfi, f.tli, f.rmsea, f.rmseaLo, f.rmseaHi)], [T('Robust (Satorra–Bentler)', '稳健（Satorra–Bentler）'), ...row(s.chisq, s.p, s.cfi, s.tli, s.rmsea, s.rmseaLo, s.rmseaHi)]] : [head, row(f.chisq, f.p, f.cfi, f.tli, f.rmsea, f.rmseaLo, f.rmseaHi)],
+      note: `N = ${f.n}${s ? T(`; scaling factor = ${num(s.factor)}`, `；校正因子 = ${num(s.factor)}`) : ''}`,
+    });
+  }
+  const load = r.estimates.filter((e) => e.role === 'loading');
+  if (load.length) {
+    const rel = new Map(r.reliability.map((x) => [x.factor, x]));
+    let last = '';
+    out.push({
+      title: T('Measurement model', '测量模型'),
+      rows: [
+        [T('Factor', '潜变量'), T('Indicator', '指标'), T('Std. loading', '标准化载荷'), T('Loading', '载荷'), 'SE', 'z', 'p', "Cronbach's α", 'CR', 'AVE'],
+        ...load.map((e) => {
+          const first = e.lhs !== last;
+          last = e.lhs;
+          const x = first ? rel.get(e.lhs) : undefined;
+          return [first ? e.lhs : '', e.rhs, num1(e.std, 3), num(e.est) + (e.free ? '' : T(' (fixed)', '（固定）')), num(e.se), num(e.z, 2), e.free ? pText(e.p) : '–', x ? num1(x.alpha, 3) : '', x ? num1(x.cr, 3) : '', x ? num1(x.ave, 3) : ''];
+        }),
+      ],
+    });
+  }
+  const reg = r.estimates.filter((e) => e.role === 'regression');
+  if (reg.length)
+    out.push({
+      title: T('Structural paths', '结构路径'),
+      rows: [
+        [T('Path', '路径'), 'β', 'B', 'SE', 'z', 'p', lvl, ...(boot ? [T(`Bootstrap ${lvl}`, `自助法 ${lvl}`)] : [])],
+        ...reg.map((e) => [`${e.rhs} → ${e.lhs}`, num1(e.std, 3), num(e.est), num(e.se), num(e.z, 2), e.free ? pText(e.p) : '–', iv(e.lo, e.hi), ...(boot ? [iv(e.boot?.lo, e.boot?.hi)] : [])]),
+      ],
+    });
+  const eff = r.effects;
+  if (eff.length) {
+    const name: Record<Effect['kind'], string> = { direct: T('Direct', '直接'), indirect: T('Total indirect', '总间接'), total: T('Total', '总效应'), specific: T('Specific indirect', '特定间接'), defined: T('Defined', '自定义') };
+    out.push({
+      title: T('Direct, indirect and total effects', '直接、间接与总效应'),
+      rows: [
+        [T('Effect', '效应'), T('Path', '路径'), T('Std.', '标准化'), T('Estimate', '估计值'), 'SE', 'p', lvl, ...(boot ? [T(`Bootstrap ${lvl}`, `自助法 ${lvl}`), T('Bootstrap p', '自助法 p')] : [])],
+        ...eff.map((e) => [name[e.kind], e.kind === 'defined' ? `${e.path![0]} = ${e.expr}` : e.path ? e.path.join(' → ') : `${e.from} → ${e.to}`, num(e.std), num(e.est), num(e.se), pText(e.p), iv(e.lo, e.hi), ...(boot ? [iv(e.boot?.lo, e.boot?.hi), pText(e.boot?.p)] : [])]),
+      ],
+      ...(boot ? { note: T(`Bias-corrected bootstrap intervals, ${r.bootstrap!.used} resamples, seed ${r.bootstrap!.seed}`, `偏差校正自助法区间，${r.bootstrap!.used} 次重复抽样，随机种子 ${r.bootstrap!.seed}`) } : {}),
+    });
+  }
+  const cov = r.estimates.filter((e) => e.role === 'covariance' || e.role === 'residualCov');
+  if (cov.length)
+    out.push({
+      title: T('Covariances and correlations', '协方差与相关'),
+      rows: [['', T('Correlation', '相关'), T('Covariance', '协方差'), 'SE', 'z', 'p'], ...cov.map((e) => [`${e.lhs} ↔ ${e.rhs}${e.role === 'residualCov' ? T(' (residuals)', '（残差）') : ''}`, num1(e.std, 3), num(e.est), num(e.se), num(e.z, 2), e.free ? pText(e.p) : '–'])],
+    });
+  if (r.r2.length) out.push({ title: T('Variance explained', '解释的方差'), rows: [[T('Variable', '变量'), 'R²'], ...r.r2.map((x) => [x.name, num1(x.r2, 3)])] });
+  if (r.latentCor) {
+    const L = r.latentCor;
+    out.push({ title: T('Discriminant validity: factor correlations with √AVE on the diagonal (Fornell–Larcker)', '区分效度：潜变量相关，对角线为 √AVE（Fornell–Larcker）'), rows: [['', ...L.names], ...L.names.map((n, i) => [n, ...L.names.map((_, j) => (j > i ? '' : num1(L.cor[i][j], 3)))])] });
+    if (L.htmt.some((x) => x.some((v) => v !== null))) out.push({ title: T('Heterotrait–monotrait ratio (HTMT)', '异质-单质比率（HTMT）'), rows: [['', ...L.names], ...L.names.map((n, i) => [n, ...L.names.map((_, j) => (j >= i ? '' : num1(L.htmt[i][j], 3)))])], note: T('Values below .85 (or .90) are usually taken as support for discriminant validity.', '通常认为低于 .85（或 .90）支持区分效度。') });
+  }
+  if (r.mi.length) out.push({ title: T('Largest modification indices', '最大的修正指数'), rows: [[T('Parameter', '参数'), 'MI', T('Expected change', '预期变化'), T('Std. change', '标准化变化')], ...r.mi.slice(0, 15).map((x) => [`${x.lhs} ${x.op} ${x.rhs}`, num(x.mi, 2), num(x.epc), num(x.stdEpc)])], note: T('Add a parameter only when theory supports it, and say so in the paper.', '只有理论支持时才增加参数，并在论文中说明。') });
+  return out;
+}
+
+export function invarianceTable(v: Invariance, lang: Lang): Table {
+  const zh = lang === 'zh';
+  const T = (en: string, z: string) => (zh ? z : en);
+  const name = { configural: T('Configural', '构型不变'), metric: T('Metric (loadings)', '弱不变（载荷）'), scalar: T('Scalar (+ intercepts)', '强不变（+截距）'), strict: T('Strict (+ residuals)', '严格不变（+残差）') };
+  return {
+    title: T(`Measurement invariance across ${v.group}`, `跨“${v.group}”的测量不变性`),
+    rows: [
+      [T('Model', '模型'), 'χ²', 'df', 'CFI', 'RMSEA', 'SRMR', 'BIC', 'Δχ²', 'Δdf', 'p', 'ΔCFI', 'ΔRMSEA', T('Holds', '成立')],
+      ...v.steps.map((s) => [name[s.level], num(s.fit.chisq, 2), String(s.fit.df), num1(s.fit.cfi, 3), num1(s.fit.rmsea, 3), num1(s.fit.srmr, 3), num(s.fit.bic, 1), s.dChisq === undefined ? '' : num(s.dChisq, 2), s.dDf === undefined ? '' : String(s.dDf), s.dP === undefined ? '' : pText(s.dP), s.dCfi === undefined ? '' : num1(s.dCfi, 3), s.dRmsea === undefined ? '' : num1(s.dRmsea, 3), s.holds === undefined ? '' : s.holds ? T('yes', '是') : T('no', '否')]),
+    ],
+    note: `${v.groups.map((g) => `${g.value}: n = ${g.n}`).join('; ')}. ${T('“Holds” means ΔCFI ≥ −.010 and ΔRMSEA ≤ .015 compared with the model above (Cheung & Rensvold, 2002; Chen, 2007).', '“成立”指与上一个模型相比 ΔCFI ≥ −.010 且 ΔRMSEA ≤ .015（Cheung & Rensvold, 2002；Chen, 2007）。')}`,
+  };
+}
+
+/** R code that fits exactly the same model in lavaan. */
+export function rScript(p: Project, m: Model): string {
+  const o = p.options;
+  const file = p.data?.source || 'data.csv';
+  const lines = [`# ${p.name} – ${m.name}`, `# Exported from Semsmith ${APP_VERSION}; reproduces the analysis with lavaan`, 'library(lavaan)', ''];
+  if (p.data?.kind === 'cov') {
+    const d = p.data;
+    lines.push(`S <- matrix(c(${d.cov.flat().join(', ')}), ${d.names.length}, dimnames = list(c(${d.names.map((n) => JSON.stringify(n)).join(', ')}), c(${d.names.map((n) => JSON.stringify(n)).join(', ')})))`);
+  } else {
+    lines.push(`data <- read.csv(${JSON.stringify(file.replace(/\.(xlsx|tsv|txt|sav)$/i, '.csv'))}, fileEncoding = "UTF-8-BOM", check.names = FALSE)`);
+    if (p.data?.missingCodes.length) lines.push(`data[sapply(data, is.numeric)] <- lapply(data[sapply(data, is.numeric)], function(x) replace(x, x %in% c(${p.data.missingCodes.join(', ')}), NA))`);
+    if (o.filter) lines.push(`data <- data[!is.na(data[[${JSON.stringify(o.filter.column)}]]) & data[[${JSON.stringify(o.filter.column)}]] == ${JSON.stringify(o.filter.value)}, ]`);
+  }
+  lines.push('', "model <- '", ...writeSyntax(m, true).split('\n').map((l) => '  ' + l), "'", '');
+  const args = ['model', p.data?.kind === 'cov' ? `sample.cov = S, sample.nobs = ${p.data.n}` : 'data = data', 'auto.fix.first = ' + (o.scale === 'marker' ? 'TRUE' : 'FALSE') + (o.scale === 'variance' ? ', std.lv = TRUE' : ''), 'auto.var = TRUE', 'fixed.x = FALSE', 'int.ov.free = TRUE'];
+  if (o.estimator === 'mlm') args.push('estimator = "MLM"');
+  if (o.estimator === 'fiml') args.push('missing = "fiml"');
+  if (o.likelihood === 'wishart' && o.estimator === 'ml') args.push('likelihood = "wishart"');
+  lines.push(`fit <- lavaan(${args.join(',\n              ')})`, 'summary(fit, fit.measures = TRUE, standardized = TRUE, rsquare = TRUE)');
+  if (o.bootstrap && p.data?.kind === 'raw') lines.push('', '# Bootstrap intervals (random draws differ between programs)', `boot <- lavaan(${args.join(',\n               ')},\n               se = "bootstrap", bootstrap = ${o.bootstrap})`, 'parameterEstimates(boot, boot.ci.type = "bca.simple", standardized = TRUE)');
+  lines.push('', '# modindices(fit, sort. = TRUE, maximum.number = 15)', '');
+  return lines.join('\n');
+}

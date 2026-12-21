@@ -1,0 +1,153 @@
+// Start page: projects on this computer, open a data file or project, example.
+import { useEffect, useRef, useState } from 'react';
+import { FolderOpen, Plus, FileUp, Sparkles, MoreHorizontal, BookOpen, Languages } from 'lucide-react';
+import { api, fileBase64, type ProjectInfo } from './api.ts';
+import { t, errText, getLang, setLang, useLang, L, fmtDate } from './i18n.ts';
+import { Confirm, Menu, toast } from './ui.tsx';
+import { AIDialog, Logo } from './dialogs.tsx';
+
+export function Home({ onOpen }: { onOpen: (id: string) => void }) {
+  useLang();
+  const [list, setList] = useState<ProjectInfo[] | null>(null);
+  const [dialog, setDialog] = useState<null | 'ai' | { del: ProjectInfo }>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const refresh = () => api.list().then(setList, (e) => toast(errText(e), 'error'));
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const create = () => api.create({ lang: getLang() }).then((r) => onOpen(r.id), (e) => toast(errText(e), 'error'));
+  /** A data file dropped here starts a project with it. */
+  const newFrom = async (f: File) => {
+    try {
+      const r = await api.readData(f.name, await fileBase64(f));
+      const { id, rev } = await api.create({ name: f.name.replace(/\.[^.]+$/, ''), lang: getLang() });
+      if (r.data) await api.change(id, { set: { data: r.data } }, rev);
+      else toast(L('This file is a matrix. Import it again inside the project to give the sample size.', '这个文件是矩阵，请在项目里再导入一次并填写样本量。'), 'error');
+      onOpen(id);
+    } catch (e) {
+      toast(errText(e), 'error');
+    }
+  };
+
+  const importFile = async (f: File) => {
+    try {
+      if (!/\.semsmith$/i.test(f.name)) return void newFrom(f);
+      onOpen((await api.importProject({ data: await fileBase64(f) })).id);
+    } catch (e) {
+      toast(errText(e), 'error');
+    }
+  };
+
+
+  return (
+    <div
+      className="home"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files[0];
+        if (f) void importFile(f);
+      }}
+    >
+      <header className="home-top">
+        <Logo />
+        <span className="spacer" />
+        <button type="button" className="btn ghost" onClick={() => setDialog('ai')}>
+          <Sparkles size={14} /> {L('Connect AI', '连接 AI')}
+        </button>
+        <button type="button" className="btn ghost" title={L('Language', '语言')} onClick={() => setLang(getLang() === 'zh' ? 'en' : 'zh')}>
+          <Languages size={14} /> {getLang() === 'zh' ? 'English' : '中文'}
+        </button>
+      </header>
+      <main className="home-main">
+        <div className="home-intro">
+          <h1>{L('Structural equation modelling, drawn and explained', '结构方程模型：画出来，算清楚')}</h1>
+          <p className="muted">{L('Factor analysis, path models and mediation. Draw the diagram, see the fit at once, and take the tables and text to your paper. Same numbers as lavaan.', '验证性因子分析、路径分析、中介模型。画出路径图，立刻看到拟合结果，表格和文字可直接用于论文。数值与 lavaan 一致。')}</p>
+          <div className="home-actions">
+            <button type="button" className="btn primary" onClick={create}>
+              <Plus size={14} /> {L('New project', '新建项目')}
+            </button>
+            <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
+              <FileUp size={14} /> {L('Open data or project', '打开数据或项目')}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                api.example(getLang()).then(
+                  (r) => onOpen(r.id),
+                  (e) => toast(errText(e), 'error'),
+                )
+              }
+            >
+              <BookOpen size={14} /> {L('Try the example', '试试示例')}
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".semsmith,.csv,.tsv,.xlsx,.sav,.zsav"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void importFile(f);
+              }}
+            />
+          </div>
+          <p className="muted small">{L('Excel, CSV and SPSS (.sav) files. You can also drop a file onto this window.', '支持 Excel、CSV 和 SPSS（.sav）。也可以把文件拖到这个窗口。')}</p>
+        </div>
+        <section className="home-list">
+          <h2>{L('Projects', '项目')}</h2>
+          {list === null ? (
+            <p className="muted">{L('Loading…', '载入中…')}</p>
+          ) : list.length === 0 ? (
+            <p className="muted empty">{L('No projects yet. Open a data file, or try the example.', '还没有项目。打开一个数据文件，或试试示例。')}</p>
+          ) : (
+            <ul className="project-cards">
+              {list.map((p) => (
+                <li key={p.id} className="project-card">
+                  <button type="button" className="project-open" onClick={() => onOpen(p.id)}>
+                    <span className="project-name">{p.name}</span>
+                    <span className="project-meta">
+                      {L(`${p.models} model(s)`, `${p.models} 个模型`)} · {p.rows ? L(`${p.rows} rows, ${p.variables} variables`, `${p.rows} 行，${p.variables} 个变量`) : L('no data yet', '还没有数据')}
+                    </span>
+                    <span className="project-date">
+                      {fmtDate(p.modified, true)}
+                    </span>
+                  </button>
+                  <Menu
+                    align="right"
+                    trigger={(open) => (
+                      <button type="button" className="icon-btn" aria-label={L('More', '更多')} title={L('More', '更多')} onClick={open}>
+                        <MoreHorizontal size={15} />
+                      </button>
+                    )}
+                    items={[
+                      { label: L('Duplicate', '复制'), run: () => api.duplicate(p.id, getLang()).then(refresh, (e) => toast(errText(e), 'error')) },
+                      { label: t('delete'), danger: true, run: () => setDialog({ del: p }) },
+                    ]}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          <button type="button" className="link small data-folder" onClick={() => api.openDataFolder()}>
+            <FolderOpen size={12} /> {L('Open the projects folder', '打开项目文件夹')}
+          </button>
+        </section>
+      </main>
+      {dialog === 'ai' && <AIDialog onClose={() => setDialog(null)} />}
+      {dialog && typeof dialog === 'object' && 'del' in dialog && (
+        <Confirm
+          title={L(`Delete “${dialog.del.name}”?`, `删除“${dialog.del.name}”？`)}
+          body={L('The project moves to the .trash folder inside the projects folder, where it can be recovered.', '项目会移到项目文件夹里的 .trash 文件夹，可以找回。')}
+          danger
+          onClose={() => setDialog(null)}
+          onConfirm={() => api.remove(dialog.del.id).then(refresh, (e) => toast(errText(e), 'error'))}
+        />
+      )}
+    </div>
+  );
+}
+

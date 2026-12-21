@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Semsmith",
+  "version": "0.1.0",
+  "identifier": "io.github.will21133.semsmith",
+  "build": {
+    "frontendDist": "loading"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "nsis"
+    ],
+    "category": "Education",
+    "shortDescription": "Structural equation modelling with path diagrams",
+    "longDescription": "Semsmith is a free desktop app for structural equation modelling. Import Excel, CSV or SPSS data, draw a path diagram, and see estimates and fit indices at once: confirmatory factor analysis, path analysis, mediation with bootstrap intervals, model comparison and measurement invariance. Results match the R package lavaan. Export tables, report text and diagrams to Word and Excel. Works offline. An MCP server lets AI assistants build and check models.",
+    "copyright": "GPL-3.0-or-later",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../build/resources/": "resources/"
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "English",
+          "SimpChinese"
+        ],
+        "displayLanguageSelector": false
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
+  }
+}

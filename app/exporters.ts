@@ -1,0 +1,240 @@
+// Files for the researcher: tables in Word and Excel, report text, lavaan syntax, an R script and the diagram.
+import { APP_VERSION, FILE_EXT, type Model, type Project } from '../core/model.ts';
+import type { Result } from '../core/results.ts';
+import { reportText, tables, rScript, invarianceTable, type Table } from '../core/report.ts';
+import { writeSyntax } from '../core/syntax.ts';
+import { diagramSvg, DEFAULT_DIAGRAM, type DiagramOptions } from '../core/diagram.ts';
+import type { Invariance } from '../core/invariance.ts';
+import { escapeXml } from '../core/xml.ts';
+import { zip } from './zip.ts';
+
+type Lang = 'en' | 'zh';
+const L = (lang: Lang, en: string, zh: string) => (lang === 'zh' ? zh : en);
+
+// ---------- Excel ----------
+
+export type CellValue = string | number | null;
+export interface Sheet {
+  name: string;
+  rows: CellValue[][];
+  /** Rows (0-based) to make bold, besides the first. */
+  bold?: number[];
+  widths?: number[];
+}
+
+function colName(i: number): string {
+  let s = '';
+  let n = i;
+  do {
+    s = String.fromCharCode(65 + (n % 26)) + s;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return s;
+}
+
+export function writeXlsx(sheets: Sheet[]): Buffer {
+  const used = new Set<string>();
+  const names = sheets.map((s) => {
+    let n = (s.name.replace(/[\\/?*[\]:]/g, ' ').trim() || 'Sheet').slice(0, 31);
+    for (let k = 2; used.has(n.toLowerCase()); k++) n = `${n.slice(0, 27)} (${k})`;
+    used.add(n.toLowerCase());
+    return n;
+  });
+  const sheetXml = (s: Sheet) => {
+    const bold = new Set([0, ...(s.bold ?? [])]);
+    const rows = s.rows.map((r, ri) => {
+      const cells = r
+        .map((v, ci) => {
+          if (v === null || v === '') return '';
+          const ref = `${colName(ci)}${ri + 1}`;
+          const st = bold.has(ri) ? ' s="1"' : ' s="2"';
+          if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}"${bold.has(ri) ? ' s="1"' : ''}><v>${v}</v></c>`;
+          return `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${escapeXml(String(v).slice(0, 32000))}</t></is></c>`;
+        })
+        .join('');
+      return `<row r="${ri + 1}">${cells}</row>`;
+    });
+    const ncol = Math.max(1, ...s.rows.map((r) => r.length));
+    const widths = Array.from({ length: ncol }, (_, i) => {
+      const w = s.widths?.[i] ?? Math.min(60, Math.max(8, ...s.rows.slice(0, 200).map((r) => String(r[i] ?? '').length + 2)));
+      return `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`;
+    });
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.join('')}</cols><sheetData>${rows.join('')}</sheetData></worksheet>`;
+  };
+  const files: { name: string; data: string }[] = [
+    {
+      name: '[Content_Types].xml',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+    },
+    {
+      name: '_rels/.rels',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    },
+    {
+      name: 'xl/workbook.xml',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((n, i) => `<sheet name="${escapeXml(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`,
+    },
+    {
+      name: 'xl/_rels/workbook.xml.rels',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    },
+    {
+      name: 'xl/styles.xml',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
+    },
+    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(s) })),
+  ];
+  return zip(files);
+}
+
+// ---------- Word ----------
+
+export type Block =
+  | { kind: 'title' | 'h1' | 'h2' | 'p' | 'note'; text: string }
+  | { kind: 'quote'; text: string; source: string }
+  | { kind: 'table'; rows: string[][] }
+  | { kind: 'image'; data: Buffer; w: number; h: number };
+
+export function writeDocx(blocks: Block[], lang: Lang): Buffer {
+  const images: Buffer[] = [];
+  const run = (t: string, props = '') =>
+    t
+      .split('\n')
+      .map((line, i) => `${i ? '<w:r><w:br/></w:r>' : ''}<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ''}<w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r>`)
+      .join('');
+  const para = (style: string, inner: string) => `<w:p><w:pPr><w:pStyle w:val="${style}"/></w:pPr>${inner}</w:p>`;
+  const body = blocks
+    .map((b) => {
+      if (b.kind === 'title') return para('Title', run(b.text));
+      if (b.kind === 'h1') return para('Heading1', run(b.text));
+      if (b.kind === 'h2') return para('Heading2', run(b.text));
+      if (b.kind === 'note') return para('Note', run(b.text));
+      if (b.kind === 'p') return para('Normal', run(b.text));
+      if (b.kind === 'quote') return para('Quote', run(b.text)) + para('Source', run(b.source));
+      if (b.kind === 'image') {
+        // At most the text width (16 cm)
+        const k = Math.min(1, 16 / ((b.w * 2.54) / 96));
+        const cx = Math.round(b.w * k * 9525);
+        const cy = Math.round(b.h * k * 9525);
+        images.push(b.data);
+        const id = images.length;
+        return `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Diagram ${id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="diagram${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+      }
+      if (b.kind !== 'table') return '';
+      // Three-line table, columns as wide as their longest cell needs
+      const cols = Math.max(1, ...b.rows.map((r) => r.length));
+      const len = Array.from({ length: cols }, (_, c) => Math.max(3, ...b.rows.map((r) => Math.min(34, [...(r[c] ?? '')].reduce((n, ch) => n + (ch > '\u2fff' ? 2 : 1), 0)))) + 1.5);
+      const need = len.map((n) => n * 100);
+      const total = need.reduce((x, y) => x + y, 0);
+      const k = Math.min(1, 9070 / total);
+      const w = need.map((n) => Math.round(n * k));
+      const line = (side: string) => `<w:${side} w:val="single" w:sz="8" w:space="0" w:color="222222"/>`;
+      const isNum = Array.from({ length: cols }, (_, c) => c > 0 && b.rows.slice(1).every((r) => !r[c] || /^[−<>.\d[\s–]/.test(r[c])));
+      return `<w:tbl><w:tblPr><w:tblW w:w="${w.reduce((x, y) => x + y, 0)}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="50" w:type="dxa"/><w:right w:w="50" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${w.map((x) => `<w:gridCol w:w="${x}"/>`).join('')}</w:tblGrid>${b.rows
+        .map(
+          (r, ri) =>
+            `<w:tr><w:trPr><w:cantSplit/>${ri === 0 ? '<w:tblHeader/>' : ''}</w:trPr>${w
+              .map((x, ci) => `<w:tc><w:tcPr><w:tcW w:w="${x}" w:type="dxa"/><w:tcBorders>${ri === 0 ? line('top') + line('bottom') : ri === b.rows.length - 1 ? line('bottom') : ''}</w:tcBorders></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20" w:line="240" w:lineRule="auto"/>${isNum[ci] ? '<w:jc w:val="right"/>' : ''}</w:pPr>${run(r[ci] ?? '', `${ri === 0 ? '<w:b/>' : ''}<w:sz w:val="17"/>`)}</w:p></w:tc>`)
+              .join('')}</w:tr>`,
+        )
+        .join('')}</w:tbl><w:p><w:pPr><w:spacing w:after="60"/></w:pPr></w:p>`;
+    })
+    .join('');
+  const font = lang === 'zh' ? '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="PingFang SC"/>' : '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Microsoft YaHei"/>';
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>${font}<w:sz w:val="22"/><w:lang w:val="${lang === 'zh' ? 'zh-CN' : 'en-GB'}" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240"/></w:pPr><w:rPr><w:b/><w:sz w:val="40"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="30"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="25"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:ind w:left="567"/><w:spacing w:after="40"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Source"><w:name w:val="Quote source"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="567"/><w:spacing w:after="200"/></w:pPr><w:rPr><w:color w:val="666666"/><w:sz w:val="18"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Note"><w:name w:val="Note"/><w:basedOn w:val="Normal"/><w:rPr><w:color w:val="555555"/><w:sz w:val="20"/></w:rPr></w:style>
+<w:style w:type="table" w:styleId="Grid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:color="BFBFBF"/><w:left w:val="single" w:sz="4" w:color="BFBFBF"/><w:bottom w:val="single" w:sz="4" w:color="BFBFBF"/><w:right w:val="single" w:sz="4" w:color="BFBFBF"/><w:insideH w:val="single" w:sz="4" w:color="BFBFBF"/><w:insideV w:val="single" w:sz="4" w:color="BFBFBF"/></w:tblBorders><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
+</w:styles>`;
+  return zip([
+    {
+      name: '[Content_Types].xml',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`,
+    },
+    {
+      name: '_rels/.rels',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    },
+    {
+      name: 'word/_rels/document.xml.rels',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${images.map((_, i) => `<Relationship Id="rIdImg${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/diagram${i + 1}.png"/>`).join('')}</Relationships>`,
+    },
+    ...images.map((data, i) => ({ name: `word/media/diagram${i + 1}.png`, data })),
+    { name: 'word/styles.xml', data: styles },
+    {
+      name: 'word/document.xml',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    },
+  ]);
+}
+
+// ---------- One entry point for the interface and the MCP server ----------
+
+export type ExportKind = 'docx' | 'xlsx' | 'report-txt' | 'syntax' | 'r' | 'svg' | 'project';
+export const EXPORT_KINDS: ExportKind[] = ['docx', 'xlsx', 'report-txt', 'syntax', 'r', 'svg', 'project'];
+
+export interface ExportInput {
+  lang: Lang;
+  /** Needed for docx, xlsx, report-txt; optional for svg */
+  result?: Result;
+  invariance?: Invariance;
+  diagram?: DiagramOptions;
+  /** The diagram as PNG for the Word file */
+  png?: { data: Buffer; w: number; h: number };
+}
+
+const cell = (s: string): CellValue => {
+  // Numbers go to Excel as numbers, with the typographic minus and dropped zero undone
+  const t = s.replace('−', '-').replace(/^(-?)\./, '$10.');
+  return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : s;
+};
+
+export function makeExport(p: Project, m: Model, kind: ExportKind, o: ExportInput): { fileName: string; data: Buffer | string } {
+  const { lang } = o;
+  const base = p.models.length > 1 ? `${p.name} ${m.name}` : p.name;
+  const all: Table[] = o.result ? [...tables(o.result, lang), ...(o.invariance ? [invarianceTable(o.invariance, lang)] : [])] : [];
+  const stamp = L(lang, `Semsmith ${APP_VERSION}, ${new Date().toISOString().slice(0, 10)}`, `Semsmith ${APP_VERSION}，${new Date().toISOString().slice(0, 10)}`);
+  switch (kind) {
+    case 'docx': {
+      const blocks: Block[] = [{ kind: 'title', text: `${p.name}: ${m.name}` }, { kind: 'note', text: stamp }, { kind: 'p', text: reportText(p, m, o.result!, lang) }];
+      if (o.png) blocks.push({ kind: 'image', ...o.png }, { kind: 'note', text: L(lang, 'Standardised estimates. * p < .05, ** p < .01, *** p < .001. Dashed: p ≥ .05.', '标准化估计值。* p < .05，** p < .01，*** p < .001。虚线：p ≥ .05。') });
+      for (const t of all) {
+        blocks.push({ kind: 'h2', text: t.title }, { kind: 'table', rows: t.rows });
+        if (t.note) blocks.push({ kind: 'note', text: t.note });
+      }
+      blocks.push({ kind: 'h2', text: L(lang, 'Model syntax (lavaan)', '模型语法（lavaan）') }, { kind: 'p', text: writeSyntax(m, true) });
+      return { fileName: `${base} ${L(lang, 'results', '结果')}.docx`, data: writeDocx(blocks, lang) };
+    }
+    case 'xlsx':
+      return {
+        fileName: `${base} ${L(lang, 'results', '结果')}.xlsx`,
+        data: writeXlsx([...all.map((t) => ({ name: t.title.replace(/:.*|：.*/, ''), rows: [...t.rows.map((r, i) => (i ? r.map(cell) : r)), ...(t.note ? [[], [t.note]] : [])] })), { name: L(lang, 'Report', '报告'), rows: [[L(lang, 'Report text', '报告文字')], [reportText(p, m, o.result!, lang)], [], [L(lang, 'Model syntax', '模型语法')], [writeSyntax(m, true)], [stamp]], widths: [110] }]),
+      };
+    case 'report-txt':
+      return { fileName: `${base} ${L(lang, 'report', '报告')}.txt`, data: `${reportText(p, m, o.result!, lang)}\n` };
+    case 'syntax':
+      return { fileName: `${base} lavaan.txt`, data: writeSyntax(m) + '\n' };
+    case 'r':
+      return { fileName: `${base}.R`, data: rScript(p, m) };
+    case 'svg':
+      return { fileName: `${base} ${L(lang, 'diagram', '路径图')}.svg`, data: diagramSvg(m, o.result ?? null, o.diagram ?? DEFAULT_DIAGRAM) };
+    case 'project':
+      return { fileName: `${p.name}${FILE_EXT}`, data: JSON.stringify(p) };
+  }
+}

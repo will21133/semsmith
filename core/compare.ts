@@ -1,0 +1,43 @@
+// Are two models nested? Decided from their arrows, and for factor models from how items are grouped.
+import type { Model } from './model.ts';
+
+export type Nesting = 'same-variables' | 'nested' | 'different-variables' | 'unclear';
+
+const observed = (m: Model) => m.nodes.filter((n) => n.kind === 'observed').map((n) => n.name).sort().join('|');
+
+function freeEdges(m: Model): Set<string> {
+  const nm = new Map(m.nodes.map((n) => [n.id, n.name]));
+  return new Set(m.edges.filter((e) => e.fixed === undefined).map((e) => (e.kind === 'cov' ? `c:${[nm.get(e.from), nm.get(e.to)].sort().join('~')}` : `d:${nm.get(e.from)}>${nm.get(e.to)}`)));
+}
+
+/** Item groups of a pure measurement model with simple structure, or null. */
+function grouping(m: Model): string[][] | null {
+  if (m.edges.some((e) => e.kind === 'reg' || (e.kind === 'cov' && e.fixed !== undefined))) return null;
+  const kind = new Map(m.nodes.map((n) => [n.id, n]));
+  const by = new Map<string, string[]>();
+  const seen = new Set<string>();
+  for (const e of m.edges) {
+    if (e.kind !== 'load') continue;
+    const item = kind.get(e.to)!;
+    if (item.kind !== 'observed' || seen.has(item.name)) return null;
+    seen.add(item.name);
+    by.set(e.from, [...(by.get(e.from) ?? []), item.name]);
+  }
+  return by.size ? [...by.values()] : null;
+}
+
+export function nesting(a: Model, b: Model): Nesting {
+  if (observed(a) !== observed(b)) return 'different-variables';
+  const x = freeEdges(a);
+  const y = freeEdges(b);
+  const label = (m: Model) => m.edges.some((e) => e.label) || m.nodes.some((n) => n.varLabel);
+  if ([...x].every((k) => y.has(k)) || [...y].every((k) => x.has(k))) return x.size === y.size && !label(a) && !label(b) ? 'same-variables' : 'nested';
+  // Merging factors is the special case where their correlation is 1
+  const g = grouping(a);
+  const h = grouping(b);
+  if (g && h && a.autoCov && b.autoCov) {
+    const [few, many] = g.length <= h.length ? [g, h] : [h, g];
+    if (few.length < many.length && many.every((s) => few.some((t) => s.every((i) => t.includes(i))))) return 'nested';
+  }
+  return 'unclear';
+}

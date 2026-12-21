@@ -1,0 +1,575 @@
+// Results, model comparison, groups, data and syntax.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Download, OctagonAlert } from 'lucide-react';
+import type { Model, Options } from '../../core/model.ts';
+import { describe, mardia, type Describe, type Result } from '../../core/results.ts';
+import { invarianceTable, num, num1, pText, reportText, rScript, tables, type Table } from '../../core/report.ts';
+import { chisqDifference, type Invariance } from '../../core/invariance.ts';
+import { nesting } from '../../core/compare.ts';
+import { makeSample, numericColumn, rowFilter } from '../../core/sample.ts';
+import { parseSyntax, writeSyntax } from '../../core/syntax.ts';
+import { errText, getLang, L, t } from './i18n.ts';
+import { Segmented, Select, TextInput, toast } from './ui.tsx';
+import type { Ctx } from './Workspace.tsx';
+import { EstimationSettings, FitCard, Notes } from './Inspector.tsx';
+import { Engine } from './analysis.ts';
+
+const copyText = (s: string) => navigator.clipboard?.writeText(s).then(
+  () => toast(t('copied')),
+  () => toast(t('copyFailed'), 'error'),
+);
+
+export function TableView({ x, mark }: { x: Table; mark?: (row: number, cell: string) => string }) {
+  // Tab-separated, so it pastes into Word and Excel as a table
+  const tsv = [x.title, ...x.rows.map((r) => r.join('\t'))].join('\n');
+  const isNum = (j: number) => x.rows.slice(1).filter((r) => r[j]).every((r) => /^[−<>.\d[\s–]/.test(r[j]));
+  const nums = x.rows[0].map((_, j) => j > 0 && isNum(j));
+  return (
+    <section className="result-table">
+      <header>
+        <h3>{x.title}</h3>
+        <button type="button" className="icon-btn" title={L('Copy the table', '复制表格')} aria-label={L('Copy the table', '复制表格')} onClick={() => copyText(tsv)}>
+          <Copy size={13} />
+        </button>
+      </header>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              {x.rows[0].map((c, j) => (
+                <th key={j} className={nums[j] ? 'num' : ''}>
+                  {c}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {x.rows.slice(1).map((r, i) => (
+              <tr key={i}>
+                {r.map((c, j) => (
+                  <td key={j} className={`${nums[j] ? 'num' : ''} ${mark?.(i, c) ?? ''}`}>
+                    {c}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {x.note && <p className="muted small">{x.note}</p>}
+    </section>
+  );
+}
+
+export function ResultsPage({ ctx }: { ctx: Ctx }) {
+  const { p, m, fit, exportFile } = ctx;
+  const r = fit.result;
+  const lang = getLang();
+  const text = useMemo(() => (r && m ? reportText(p, m, r, lang) : ''), [r, m, p, lang]);
+  const list = useMemo(() => (r ? tables(r, lang) : []), [r, lang]);
+  if (!m?.nodes.length || !p.data) return <Empty text={p.data ? L('The model is empty. Draw it first.', '模型是空的，请先画图。') : L('Import data first.', '请先导入数据。')} />;
+  if (fit.error)
+    return (
+      <div className="page">
+        <ul className="notes">
+          <li className="error">
+            <OctagonAlert size={14} />
+            <span>{errText(fit.error)}</span>
+          </li>
+        </ul>
+      </div>
+    );
+  if (!r) return <Empty text={L('Calculating…', '计算中……')} />;
+  return (
+    <div className={`page results${fit.stale ? ' stale' : ''}`}>
+      <div className="page-head">
+        <h2>{m.name}</h2>
+        <span className="muted">N = {r.n}</span>
+        {fit.progress !== null && <span className="muted">{L('Bootstrap', '自助法')} {Math.round(fit.progress * 100)}%</span>}
+        <span className="spacer" />
+        <button type="button" className="btn small" onClick={() => exportFile('docx')}>
+          <Download size={13} /> Word
+        </button>
+        <button type="button" className="btn small" onClick={() => exportFile('xlsx')}>
+          <Download size={13} /> Excel
+        </button>
+      </div>
+      <div className="results-top">
+        <FitCard r={r} />
+        <div>
+          <Notes r={r} />
+          {!r.notes.length && <p className="muted small">{L('No problems were found with this solution.', '这个解没有发现问题。')}</p>}
+        </div>
+      </div>
+      <section className="report-text">
+        <header>
+          <h3>{L('For your paper', '可用于论文的文字')}</h3>
+          <button type="button" className="icon-btn" title={t('copy')} aria-label={t('copy')} onClick={() => copyText(text)}>
+            <Copy size={13} />
+          </button>
+        </header>
+        <p>{text}</p>
+      </section>
+      {list.map((x) => (
+        <TableView key={x.title} x={x} />
+      ))}
+      <Residuals r={r} />
+    </div>
+  );
+}
+
+function Residuals({ r }: { r: Result }) {
+  const [open, setOpen] = useState(false);
+  const n = r.residuals.names;
+  return (
+    <section className="result-table">
+      <header>
+        <h3>{L('Residual correlations', '残差相关')}</h3>
+        <button type="button" className="link small" onClick={() => setOpen(!open)}>
+          {open ? L('Hide', '隐藏') : L('Show', '显示')}
+        </button>
+      </header>
+      {open && (
+        <>
+          <div className="table-wrap">
+            <table className="table resid">
+              <tbody>
+                {n.map((a, i) => (
+                  <tr key={a}>
+                    <th>{a}</th>
+                    {n.slice(0, i).map((b, j) => {
+                      const v = r.residuals.cor[i][j];
+                      return (
+                        <td key={b} className="num" title={`${a} – ${b}`} style={Math.abs(v) >= 0.1 ? { background: `rgba(143, 63, 42, ${Math.min(0.5, Math.abs(v))})` } : undefined}>
+                          {num1(v)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+                <tr>
+                  <th />
+                  {n.slice(0, -1).map((b) => (
+                    <th key={b} className="num">
+                      {b}
+                    </th>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small">{L('Observed minus model-implied correlations. Shaded: .10 or more, pairs the model does not explain well.', '观测相关减去模型预测的相关。有底色的（绝对值 ≥ .10）是模型解释得不好的变量对。')}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+const Empty = ({ text }: { text: string }) => (
+  <div className="empty-view">
+    <p className="muted">{text}</p>
+  </div>
+);
+
+// ---------- Compare ----------
+
+export function ComparePage({ ctx }: { ctx: Ctx }) {
+  const { p } = ctx;
+  const engine = useRef<Engine | null>(null);
+  const [rows, setRows] = useState<Map<string, { r?: Result; err?: string }>>(new Map());
+  const [base, setBase] = useState<string>('');
+  const models = p.models.filter((m) => m.nodes.length);
+  useEffect(() => {
+    let live = true;
+    const e = (engine.current ??= new Engine());
+    setRows(new Map());
+    if (!p.data) return;
+    for (const m of models)
+      e.fit(p.data, m, { ...p.options, bootstrap: 0 }).then(
+        (r) => live && setRows((x) => new Map(x).set(m.id, { r })),
+        (err) => live && setRows((x) => new Map(x).set(m.id, { err: errText(err) })),
+      );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.models, p.data, p.options]);
+  useEffect(() => () => engine.current?.stop(), []);
+  if (models.length < 2) return <Empty text={L('Comparing needs two or more models. In the Diagram view, use the ▾ next to the model name to duplicate it, then change the copy.', '比较需要两个以上的模型。在“路径图”里点模型名旁边的 ▾ 复制一份，再修改副本。')} />;
+  const b = models.find((m) => m.id === base) ?? models[0];
+  const br = rows.get(b.id)?.r;
+  const good = (r?: Result) => r && r.converged && !r.notes.some((n) => n.level === 'error');
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h2>{L('Compare models', '模型比较')}</h2>
+        <span className="spacer" />
+        <label className="inline-field">
+          {L('Compared with', '对照模型')} <Select value={b.id} options={models.map((m) => ({ value: m.id, label: m.name }))} onChange={setBase} />
+        </label>
+      </div>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>{L('Model', '模型')}</th>
+              {['χ²', 'df', 'CFI', 'TLI', 'RMSEA', 'SRMR', 'AIC', 'BIC', 'Δχ²', 'Δdf', 'p', 'ΔCFI', 'ΔAIC'].map((h) => (
+                <th key={h} className="num">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {models.map((m) => {
+              const x = rows.get(m.id);
+              if (!x) return <tr key={m.id}><td>{m.name}</td><td colSpan={13} className="muted">…</td></tr>;
+              if (x.err || !x.r) return <tr key={m.id}><td>{m.name}</td><td colSpan={13} className="error">{x.err}</td></tr>;
+              if (!good(x.r)) return <tr key={m.id}><td>{m.name}</td><td colSpan={13} className="error">{L('No usable solution', '没有可用的解')}</td></tr>;
+              const f = x.r.fit;
+              const s = f.scaled;
+              const nest = nesting(b, m);
+              const same = br && good(br) && x.r.n === br.n && nest !== 'different-variables';
+              const d = m.id !== b.id && same && nest !== 'unclear' ? chisqDifference(br!.fit, f) : null;
+              const other = m.id !== b.id && same;
+              const cfi = s ? s.cfi : f.cfi;
+              const bc = br ? (br.fit.scaled ? br.fit.scaled.cfi : br.fit.cfi) : null;
+              return (
+                <tr key={m.id} className={m.id === b.id ? 'base-row' : ''}>
+                  <td>{m.name}</td>
+                  <td className="num">{num(s ? s.chisq : f.chisq, 2)}</td>
+                  <td className="num">{f.df}</td>
+                  <td className="num">{num1(cfi, 3)}</td>
+                  <td className="num">{num1(s ? s.tli : f.tli, 3)}</td>
+                  <td className="num">{num1(s ? s.rmsea : f.rmsea, 3)}</td>
+                  <td className="num">{num1(f.srmr, 3)}</td>
+                  <td className="num">{num(f.aic, 1)}</td>
+                  <td className="num">{num(f.bic, 1)}</td>
+                  <td className="num">{d && d.dDf ? num(d.dChisq, 2) : ''}</td>
+                  <td className="num">{d && d.dDf ? d.dDf : ''}</td>
+                  <td className="num">{d && d.dDf ? pText(d.p) : ''}</td>
+                  <td className="num">{other && cfi !== null && bc !== null ? num1(cfi - bc, 3) : ''}</td>
+                  <td className="num">{other ? num(f.aic - br!.fit.aic, 1) : m.id !== b.id ? L('not comparable', '不可比') : ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">
+        {L('Δχ² is shown when one model contains all parameters of the other (nested). p < .05: the model with fewer degrees of freedom fits better. For models that are not nested, compare AIC and BIC (lower is better). Models with the same variables and degrees of freedom can fit equally well; then theory has to decide.', '只有当一个模型包含另一个模型的全部参数（嵌套）时才显示 Δχ²。p < .05 说明自由度较小的模型拟合更好。不嵌套的模型比较 AIC 和 BIC（越小越好）。变量和自由度都相同的模型可能拟合一样好，这时要靠理论判断。')}
+      </p>
+    </div>
+  );
+}
+
+// ---------- Groups ----------
+
+export function GroupsPage({ ctx, value, onResult }: { ctx: Ctx; value: Invariance | null; onResult: (v: Invariance) => void }) {
+  const { p, m, setOptions } = ctx;
+  const engine = useRef<Engine | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => () => engine.current?.stop(), []);
+  const cols = useMemo(() => {
+    if (p.data?.kind !== 'raw') return [];
+    return p.data.columns
+      .map((c) => ({ name: c.name, n: new Set(c.values.filter((v) => v !== null).map(String)).size, used: m!.nodes.some((x) => x.name === c.name) }))
+      .filter((c) => c.n >= 2 && c.n <= 10 && !c.used);
+  }, [p.data, m]);
+  const g = cols.some((c) => c.name === p.options.group) ? p.options.group! : '';
+  const run = async (group: string) => {
+    if (!group || !m) return;
+    setBusy(true);
+    setErr('');
+    try {
+      onResult(await (engine.current ??= new Engine()).invariance(p.data, m, p.options, group));
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (p.data?.kind !== 'raw') return <Empty text={L('Comparing groups needs raw data.', '多组比较需要原始数据。')} />;
+  const measured = m!.edges.some((e) => e.kind === 'load');
+  const lang = getLang();
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h2>{L('Measurement invariance', '测量不变性')}</h2>
+      </div>
+      <p className="muted small">{L('Do the items measure the same thing in every group? Four models are fitted, each stricter than the last. Use a measurement model (CFA). Compare factor means between groups only if scalar invariance holds.', '各组的题目测的是同一个东西吗？依次拟合四个越来越严格的模型。请使用测量模型（CFA）。只有强不变性（截距相等）成立时，才能比较各组的潜变量均值。')}</p>
+      <div className="query-bar">
+        <label className="inline-field">
+          {L('Groups', '分组变量')}
+          <Select value={g} options={[{ value: '', label: L('Choose…', '请选择……') }, ...cols.map((c) => ({ value: c.name, label: `${c.name} (${c.n})` }))]} onChange={(v) => setOptions({ group: v || undefined })} />
+        </label>
+        <button type="button" className="btn small primary" disabled={!g || busy || !measured} onClick={() => run(g)}>
+          {busy ? L('Calculating…', '计算中……') : L('Test invariance', '检验不变性')}
+        </button>
+      </div>
+      {!measured && <p className="error">{L('This model has no factors.', '这个模型没有潜变量。')}</p>}
+      {err && <p className="error">{err}</p>}
+      {value && value.group === g && (
+        <>
+          <TableView x={invarianceTable(value, lang)} mark={(_, c) => (c === L('no', '否') ? 'low' : '')} />
+          {value.dropped > 0 && <p className="muted small">{L(`${value.dropped} rows with missing values were left out.`, `有 ${value.dropped} 行因缺失值未纳入。`)}</p>}
+          {value.steps.slice(1, 3).every((s) => s.holds) ? (
+            <TableView
+              x={{
+                title: L(`Factor means compared with ${value.groups[0].value}`, `潜变量均值，与 ${value.groups[0].value} 相比`),
+                rows: [[L('Factor', '潜变量'), L('Group', '组'), L('Difference', '差值'), 'SE', 'z', 'p'], ...value.latentMeans.map((x) => [x.factor, x.group, num(x.est), num(x.se), num(x.z, 2), pText(x.p)])],
+              }}
+            />
+          ) : (
+            <p className="muted small">{L('Scalar invariance does not hold, so factor means are not compared.', '强不变性不成立，因此不比较潜变量均值。')}</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------- Data ----------
+
+export function DataPage({ ctx }: { ctx: Ctx }) {
+  const { p, m, apply, setOptions, importFile } = ctx;
+  const d = p.data;
+  const stats = useMemo(() => {
+    if (d?.kind !== 'raw') return [];
+    let rows: number[];
+    try {
+      rows = rowFilter(d, p.options);
+    } catch {
+      rows = d.columns[0]?.values.map((_, i) => i) ?? [];
+    }
+    return d.columns.map((c): { name: string; text?: string; s?: Describe } => {
+      if (c.values.some((v) => typeof v === 'string')) {
+        const u = new Map<string, number>();
+        for (const i of rows) if (c.values[i] !== null) u.set(String(c.values[i]), (u.get(String(c.values[i])) ?? 0) + 1);
+        return { name: c.name, text: u.size <= 8 ? [...u].map(([k, n]) => `${k} (${n})`).join(', ') : L(`${u.size} different values`, `${u.size} 个不同取值`) };
+      }
+      const x = numericColumn(d, c.name);
+      return { name: c.name, s: describe(c.name, Float64Array.from(rows.map((i) => x[i]))) };
+    });
+  }, [d, p.options]);
+  const normal = useMemo(() => {
+    const names = m?.nodes.filter((n) => n.kind === 'observed').map((n) => n.name) ?? [];
+    if (d?.kind !== 'raw' || names.length < 2) return null;
+    try {
+      const s = makeSample(d, names, { ...p.options, estimator: 'ml' });
+      return mardia(s.groups[0].rows!, s.n, names.length);
+    } catch {
+      return null;
+    }
+  }, [d, m, p.options]);
+  if (!d)
+    return (
+      <div className="empty-view">
+        <h2>{L('Start with your data', '先导入数据')}</h2>
+        <p className="muted">{L('Excel (.xlsx), CSV or SPSS (.sav): one row per person, variable names in the first row. A covariance or correlation matrix works too. You can drop the file onto this window.', 'Excel（.xlsx）、CSV 或 SPSS（.sav）：每人一行，第一行是变量名。也可以是协方差或相关矩阵。文件可以直接拖到这个窗口。')}</p>
+        <button type="button" className="btn primary" onClick={importFile}>
+          {L('Import data', '导入数据')}
+        </button>
+      </div>
+    );
+  const text = d.kind === 'raw' ? d.columns.filter((c) => new Set(c.values.map(String)).size <= 30) : [];
+  const fc = d.kind === 'raw' && p.options.filter ? d.columns.find((c) => c.name === p.options.filter!.column) : undefined;
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h2>{d.source || L('Data', '数据')}</h2>
+        <span className="muted">{d.kind === 'raw' ? L(`${d.columns[0]?.values.length} rows, ${d.columns.length} variables`, `${d.columns[0]?.values.length} 行，${d.columns.length} 个变量`) : L(`covariance matrix, N = ${d.n}`, `协方差矩阵，N = ${d.n}`)}</span>
+        <span className="spacer" />
+        <button type="button" className="btn small" onClick={importFile}>
+          {L('Replace the data', '更换数据')}
+        </button>
+      </div>
+      {d.kind === 'raw' && (
+        <>
+          <div className="query-bar data-opts">
+            <label className="inline-field" title={L('Numbers that stand for “no answer”, separated by commas', '代表“没有回答”的数字，用逗号分隔')}>
+              {L('Missing-value codes', '缺失值代码')}
+              <TextInput
+                className="short"
+                value={d.missingCodes.join(', ')}
+                placeholder={L('e.g. -99, 999', '例如 -99, 999')}
+                onChange={(v) => {
+                  const list = v.split(/[,，;；\s]+/).filter(Boolean).map(Number);
+                  if (list.some((x) => !Number.isFinite(x))) return toast(L('Codes must be numbers.', '代码必须是数字。'), 'error');
+                  apply({ set: { data: { ...d, missingCodes: list.slice(0, 20) } } }, L('Missing-value codes', '缺失值代码'));
+                }}
+              />
+            </label>
+            <label className="inline-field">
+              {L('Use only rows where', '只使用')}
+              <Select value={p.options.filter?.column ?? ''} options={[{ value: '', label: L('(all rows)', '（所有行）') }, ...text.map((c) => ({ value: c.name, label: c.name }))]} onChange={(v) => setOptions({ filter: v ? { column: v, value: text.find((c) => c.name === v)!.values.find((x) => x !== null)! } : undefined })} />
+              {fc && (
+                <>
+                  =
+                  <Select value={String(p.options.filter!.value)} options={[...new Set(fc.values.filter((v) => v !== null).map(String))].map((v) => ({ value: v, label: fc.labels?.[v] ?? v }))} onChange={(v) => setOptions({ filter: { column: fc.name, value: v } })} />
+                </>
+              )}
+            </label>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>{L('Variable', '变量')}</th>
+                  {['n', L('Missing', '缺失'), L('Mean', '均值'), 'SD', L('Min', '最小'), L('Max', '最大'), L('Skewness', '偏度'), L('Kurtosis', '峰度')].map((h) => (
+                    <th key={h} className="num">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {stats.map((x) => (
+                  <tr key={x.name}>
+                    <td>{x.name}</td>
+                    {x.s ? (
+                      [String(x.s.n), x.s.missing ? `${x.s.missing} (${((100 * x.s.missing) / (x.s.n + x.s.missing)).toFixed(1)}%)` : '0', num(x.s.mean, 2), num(x.s.sd, 2), num(x.s.min, 2).replace(/\.?0+$/, ''), num(x.s.max, 2).replace(/\.00$/, ''), num(x.s.skew, 2), num(x.s.kurtosis, 2)].map((v, j) => (
+                        <td key={j} className={`num${(j === 6 && Math.abs(x.s!.skew) > 2) || (j === 7 && Math.abs(x.s!.kurtosis) > 7) ? ' low' : ''}`}>
+                          {v}
+                        </td>
+                      ))
+                    ) : (
+                      <td colSpan={8} className="muted">
+                        {x.text}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small">
+            {normal && L(`Multivariate normality of the variables in “${m!.name}”: Mardia's kurtosis ${num(normal.kurtosis, 2)}, critical ratio ${num(normal.cr, 2)}. ${normal.cr > 5 ? 'Clearly non-normal: use robust ML or bootstrap.' : 'No strong departure.'} `, `“${m!.name}”中变量的多元正态性：Mardia 峰度 ${num(normal.kurtosis, 2)}，临界比 ${num(normal.cr, 2)}。${normal.cr > 5 ? '明显非正态：请用稳健 ML 或自助法。' : '没有明显偏离。'}`)}
+            {L('Red: |skewness| > 2 or |kurtosis| > 7, often taken as a problem for ML.', '红色：|偏度| > 2 或 |峰度| > 7，通常认为会影响 ML。')}
+          </p>
+        </>
+      )}
+      {d.kind === 'cov' && (
+        <div className="table-wrap">
+          <table className="table resid">
+            <tbody>
+              {d.names.map((a, i) => (
+                <tr key={a}>
+                  <th>{a}</th>
+                  {d.names.slice(0, i + 1).map((b, j) => (
+                    <td key={b} className="num">
+                      {num(d.cov[i][j], 3)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- Syntax ----------
+
+export function SyntaxPage({ ctx }: { ctx: Ctx }) {
+  const { p, m, change } = ctx;
+  const [mode, setMode] = useState<'lavaan' | 'r'>('lavaan');
+  const current = writeSyntax(m!);
+  const [text, setText] = useState(current);
+  const [err, setErr] = useState('');
+  const seen = useRef(current);
+  // Follow changes made in the diagram unless there are unsaved edits here
+  useEffect(() => {
+    if (text === seen.current) setText(current);
+    seen.current = current;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current]);
+  const run = () => {
+    try {
+      const x: Model = parseSyntax(text, m);
+      const vars = p.data ? (p.data.kind === 'raw' ? p.data.columns.map((c) => c.name) : p.data.names) : null;
+      const bad = vars ? x.nodes.filter((n) => n.kind === 'observed' && !vars.includes(n.name)).map((n) => n.name) : [];
+      setErr(bad.length ? L(`Not in the data: ${bad.join(', ')}. The model was updated anyway.`, `数据里没有：${bad.join('、')}。模型已更新。`) : '');
+      change(x, L('Syntax', '语法'));
+      const s = writeSyntax(x);
+      seen.current = s;
+      setText(s);
+      if (!bad.length) toast(L('Model updated', '模型已更新'));
+    } catch (e) {
+      setErr(errText(e));
+    }
+  };
+  return (
+    <div className="page syntax-page">
+      <div className="page-head">
+        <span className="seg-wrap">
+          <Segmented
+            value={mode}
+            options={[
+              { value: 'lavaan', label: L('lavaan syntax', 'lavaan 语法') },
+              { value: 'r', label: L('R script', 'R 脚本') },
+            ]}
+            onChange={setMode}
+          />
+        </span>
+        <span className="spacer" />
+        <button type="button" className="btn small" onClick={() => copyText(mode === 'r' ? rScript(p, m!) : text)}>
+          <Copy size={13} /> {t('copy')}
+        </button>
+        {mode === 'lavaan' && (
+          <button type="button" className="btn small primary" disabled={text === current} onClick={run}>
+            {L('Apply', '应用')}
+          </button>
+        )}
+      </div>
+      {mode === 'r' ? (
+        <>
+          <p className="muted small">{L('This script fits exactly the same model with the lavaan package, so anyone can check your results.', '这个脚本用 lavaan 包拟合完全相同的模型，任何人都可以核对你的结果。')}</p>
+          <pre className="r-script">{rScript(p, m!)}</pre>
+        </>
+      ) : (
+        <div className="syntax-cols">
+          <div>
+            <textarea
+              className="input code-input"
+              spellCheck={false}
+              value={text}
+              aria-label={L('lavaan syntax', 'lavaan 语法')}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (e.preventDefault(), run());
+              }}
+            />
+            {err && <p className="error">{err}</p>}
+          </div>
+          <table className="table syntax-help">
+            <tbody>
+              {[
+                ['Trust =~ T1 + T2 + T3', L('A factor measured by items', '由题目测量的潜变量')],
+                ['Loyalty ~ Trust + Price', L('Loyalty predicted by Trust and Price', '用信任和价格预测忠诚度')],
+                ['T1 ~~ T2', L('Covariance (of residuals, for indicators)', '协方差（指标之间是残差协方差）')],
+                ['Y ~ a*X', L('Label a path; same label = equal', '给路径加标签；标签相同即相等')],
+                ['T1 ~~ 0*T1', L('Fix a value', '固定为某个值')],
+                ['ab := a*b', L('A parameter defined from labels', '由标签定义的参数')],
+                ['# …', L('Comment', '注释')],
+              ].map(([a, b]) => (
+                <tr key={a}>
+                  <td>
+                    <code>{a}</code>
+                  </td>
+                  <td>{b}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export { EstimationSettings };
+export type { Options };
