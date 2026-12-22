@@ -1,7 +1,7 @@
 // Results as text and tables for a paper, in English or Chinese, and an R (lavaan) script that reproduces the analysis.
-import { APP_VERSION, type Model, type Options, type Project } from './model.ts';
+import { APP_VERSION, indicatorIds, type Edge, type Model, type Options, type Project } from './model.ts';
 import type { Effect, Estimate, FitIndices, Result } from './results.ts';
-import type { Invariance } from './invariance.ts';
+import { measurementPart, type Invariance } from './invariance.ts';
 import { writeSyntax } from './syntax.ts';
 
 export type Lang = 'en' | 'zh';
@@ -74,20 +74,38 @@ export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Re
   if (!r.converged || r.notes.some((n) => n.code === 'unidentified')) return zh ? '这个模型没有得到可用的解（未收敛或不可识别），不能写进论文。请先修改模型。' : 'This model has no usable solution (it did not converge or is not identified), so there is nothing to report. Revise the model first.';
   out.push(
     zh
-      ? `使用 Semsmith ${APP_VERSION} 进行${kind}，采用${estimatorText(r, o, lang)}估计（N = ${r.n}${r.dropped ? `，另有 ${r.dropped} 行因缺失值未纳入` : ''}）。${fitSentence(r, lang)}`
-      : `We fitted a ${kind} in Semsmith ${APP_VERSION} using ${estimatorText(r, o, lang)} (N = ${r.n}${r.dropped ? `; ${r.dropped} rows with missing values were excluded` : ''}). ${fitSentence(r, lang)}`,
+      ? `使用 Semsmith ${APP_VERSION} 进行${kind}，采用${estimatorText(r, o, lang)}估计（N = ${r.n}${r.filter ? `，仅 ${r.filter}` : ''}${r.dropped ? `，另有 ${r.dropped} 行因缺失值未纳入` : ''}）。${fitSentence(r, lang)}`
+      : `We fitted a ${kind} in Semsmith ${APP_VERSION} using ${estimatorText(r, o, lang)} (N = ${r.n}${r.filter ? `; only rows with ${r.filter}` : ''}${r.dropped ? `; ${r.dropped} rows with missing values were excluded` : ''}). ${fitSentence(r, lang)}`,
   );
-  const bad = r.notes.filter((n) => n.code === 'heywood' || n.code === 'latentnpd');
+  const v = verdicts(r.fit).filter((x) => x.key !== 'chisqDf');
+  if (v.length) {
+    const label = (k: string) => k.toUpperCase();
+    const poor = v.filter((x) => x.level === 'poor').map((x) => label(x.key));
+    const mid = v.filter((x) => x.level === 'ok').map((x) => label(x.key));
+    out.push(
+      poor.length
+        ? zh ? `按常用标准，${poor.join('、')} 未达到可接受水平，模型拟合不理想，下面的路径应谨慎解读。` : `By the usual cut-offs, ${poor.join(', ')} ${poor.length > 1 ? 'were' : 'was'} not acceptable, so the fit was unsatisfactory and the paths below should be read with caution.`
+        : mid.length
+          ? zh ? `按常用标准，拟合可以接受（${mid.join('、')} 未达到良好水平）。` : `By the usual cut-offs the fit was acceptable (${mid.join(', ')} fell short of good).`
+          : zh ? '按常用标准，模型拟合良好。' : 'By the usual cut-offs the fit was good.',
+    );
+  }
+  const bad = r.notes.filter((n) => n.code === 'heywood' || n.code === 'latentnpd' || n.code === 'codes');
   for (const b of bad) out.push(zh ? `注意：${b.zh}` : `Note: ${b.en}`);
   const loads = r.estimates.filter((e) => e.role === 'loading' && e.std !== null);
   if (loads.length) {
-    const s = loads.map((e) => e.std!);
+    const rev = r.reliability.flatMap((x) => (x.items.length > 2 ? x.reversed : []));
+    const s = loads.map((e) => (rev.includes(e.rhs) ? Math.abs(e.std!) : e.std!));
     const lo = Math.min(...s);
     const hi = Math.max(...s);
     const free = loads.filter((e) => e.free && e.p !== null);
     const sig = free.every((e) => e.p! < 0.001) ? (zh ? '，均显著（p < .001）' : ', all p < .001') : free.every((e) => e.p! < 0.05) ? (zh ? '，均显著（p < .05）' : ', all p < .05') : '';
     out.push(zh ? `标准化因子载荷在 ${num1(lo)} 到 ${num1(hi)} 之间${free.length ? sig : ''}。` : `Standardised loadings ranged from ${num1(lo)} to ${num1(hi)}${free.length ? sig : ''}.`);
   }
+  const rv = r.reliability.filter((x) => x.reversed.length && x.items.length > 2);
+  if (rv.length) out.push(zh ? `${rv.map((x) => x.reversed.join('、')).join('、')} 的载荷为负（反向题），此处按绝对值报告。` : `${rv.map((x) => x.reversed.join(', ')).join(', ')} loaded negatively (reverse-worded) and ${rv.flatMap((x) => x.reversed).length > 1 ? 'are' : 'is'} given here as an absolute value.`);
+  const weak = loads.filter((e) => Math.abs(e.std!) < 0.5);
+  if (weak.length) out.push(zh ? `${weak.map((e) => `${e.rhs}（${num1(e.std)}）`).join('、')} 的载荷低于 .50。` : `${weak.map((e) => `${e.rhs} (${num1(e.std)})`).join(', ')} loaded below .50.`);
   const rel = r.reliability.filter((x) => x.cr !== null);
   if (rel.length) out.push(zh ? `组合信度（CR）为 ${rel.map((x) => `${x.factor} ${num1(x.cr)}`).join('、')}；平均方差提取量（AVE）为 ${rel.map((x) => `${x.factor} ${num1(x.ave)}`).join('、')}。` : `Composite reliability was ${rel.map((x) => `${num1(x.cr)} for ${x.factor}`).join(', ')}; average variance extracted was ${rel.map((x) => `${num1(x.ave)} for ${x.factor}`).join(', ')}.`);
   const regs = r.estimates.filter((e) => e.role === 'regression' && e.free);
@@ -106,6 +124,11 @@ export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Re
     };
     const how = r.bootstrap ? (zh ? `偏差校正的自助法区间，${r.bootstrap.used} 次重复抽样` : `bias-corrected bootstrap intervals, ${r.bootstrap.used} resamples`) : zh ? 'Delta 法（正态近似）区间；间接效应建议改用自助法' : 'delta-method (normal) intervals; bootstrap intervals are preferable for indirect effects';
     out.push(zh ? `间接效应与自定义参数（${how}）：${eff.map(one).join('；')}。` : `Indirect effects and defined parameters (${how}): ${eff.map(one).join('; ')}.`);
+    const clear = spec.slice(0, 12).filter((e) => { const [a, b] = e.boot ? [e.boot.lo, e.boot.hi] : [e.lo, e.hi]; return a !== null && b !== null && a * b > 0; });
+    const not = spec.slice(0, 12).filter((e) => !clear.includes(e));
+    const path = (e: Effect) => e.path!.join(' → ');
+    if (clear.length) out.push(zh ? `${clear.map(path).join('；')} 的间接效应显著（区间不包含 0）。` : `The indirect ${clear.length > 1 ? 'effects' : 'effect'} ${clear.map(path).join('; ')} ${clear.length > 1 ? 'were' : 'was'} significant (the interval excludes 0).`);
+    if (not.length) out.push(zh ? `${not.map(path).join('；')} 的间接效应不显著（区间包含 0）。` : `The indirect ${not.length > 1 ? 'effects' : 'effect'} ${not.map(path).join('; ')} ${not.length > 1 ? 'were' : 'was'} not significant (the interval includes 0).`);
   }
   const struct = r.r2.filter((x) => regs.some((e) => e.lhs === x.name));
   if (struct.length) out.push(zh ? `解释的方差：${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join('，')}。` : `Variance explained: ${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join(', ')}.`);
@@ -184,6 +207,31 @@ export function tables(r: Result, lang: Lang): Table[] {
   return out;
 }
 
+/** What the invariance test means, in a sentence or two. */
+export function invarianceText(v: Invariance, lang: Lang): string {
+  const zh = lang === 'zh';
+  const name = { configural: zh ? '构型' : 'configural', metric: zh ? '弱' : 'metric', scalar: zh ? '强' : 'scalar', strict: zh ? '严格' : 'strict' };
+  const fail = v.steps.findIndex((s) => s.holds === false);
+  const out: string[] = [];
+  if (fail < 0) out.push(zh ? `各级测量不变性（弱、强、严格）均成立（ΔCFI ≥ −.010 且 ΔRMSEA ≤ .015），可以比较各组的潜变量均值。` : 'Metric, scalar and strict invariance all held (ΔCFI ≥ −.010 and ΔRMSEA ≤ .015), so factor means can be compared between the groups.');
+  else {
+    out.push(zh ? `${name[v.steps[fail - 1].level]}不变性成立，${name[v.steps[fail].level]}不变性不成立（ΔCFI = ${num1(v.steps[fail].dCfi, 3)}，ΔRMSEA = ${num1(v.steps[fail].dRmsea, 3)}）。` : `${name[v.steps[fail - 1].level][0].toUpperCase() + name[v.steps[fail - 1].level].slice(1)} invariance held, but ${name[v.steps[fail].level]} invariance did not (ΔCFI = ${num1(v.steps[fail].dCfi, 3)}, ΔRMSEA = ${num1(v.steps[fail].dRmsea, 3)}).`);
+    if (fail <= 2) out.push(zh ? '因此不应直接比较各组的潜变量均值。' : 'Factor means should therefore not be compared between the groups as they are.');
+    if (v.differs?.items.length) out.push(zh ? `各组差异最大的题目（${v.differs.level === 'metric' ? '载荷' : '截距'}）：${v.differs.items.slice(0, 4).map((x) => `${x.item}（Δχ² = ${num(x.dChisq, 2)}）`).join('、')}。放开这些题目即为部分不变性。` : `The items that differed most (${v.differs.level === 'metric' ? 'loadings' : 'intercepts'}) were ${v.differs.items.slice(0, 4).map((x) => `${x.item} (Δχ² = ${num(x.dChisq, 2)})`).join(', ')}; freeing them gives partial invariance.`);
+  }
+  if ((fail < 0 || fail > 2) && v.latentMeans.length) {
+    const sg = v.latentMeans.filter((x) => x.p !== null && x.p < 0.05);
+    out.push(sg.length ? (zh ? `潜变量均值差异显著的有：${sg.map((x) => `${x.factor}（${x.group} 比 ${v.groups[0].value} ${x.est > 0 ? '高' : '低'} ${num(Math.abs(x.est), 2)}，p ${pText(x.p)}）`).join('、')}。` : `Factor means differed for ${sg.map((x) => `${x.factor} (${x.group} ${x.est > 0 ? 'higher' : 'lower'} than ${v.groups[0].value} by ${num(Math.abs(x.est), 2)}, ${x.p! < 0.001 ? 'p < .001' : `p = ${num1(x.p, 3)}`})`).join(', ')}.`) : zh ? '各组潜变量均值没有显著差异。' : 'No factor mean differed significantly between the groups.');
+  }
+  if (v.pathsIgnored) out.push(zh ? '（检验只使用模型的测量部分，忽略潜变量之间的路径。）' : '(Only the measurement part of the model was used; paths between factors were ignored.)');
+  return out.join(zh ? '' : ' ');
+}
+export function meansTable(v: Invariance, lang: Lang): Table | null {
+  if (v.steps.slice(1, 3).some((s) => !s.holds) || !v.latentMeans.length) return null;
+  const zh = lang === 'zh';
+  return { title: zh ? `潜变量均值，与 ${v.groups[0].value} 相比` : `Factor means compared with ${v.groups[0].value}`, rows: [[zh ? '潜变量' : 'Factor', zh ? '组' : 'Group', zh ? '差值' : 'Difference', 'SE', 'z', 'p'], ...v.latentMeans.map((x) => [x.factor, x.group, num(x.est), num(x.se), num(x.z, 2), pText(x.p)])] };
+}
+
 export function invarianceTable(v: Invariance, lang: Lang): Table {
   const zh = lang === 'zh';
   const T = (en: string, z: string) => (zh ? z : en);
@@ -199,25 +247,70 @@ export function invarianceTable(v: Invariance, lang: Lang): Table {
 }
 
 /** R code that fits exactly the same model in lavaan. */
-export function rScript(p: Project, m: Model): string {
+export function rScript(p: Project, m0: Model): string {
   const o = p.options;
+  const q = (s: string) => JSON.stringify(s);
   const file = p.data?.source || 'data.csv';
-  const lines = [`# ${p.name} – ${m.name}`, `# Exported from Semsmith ${APP_VERSION}; reproduces the analysis with lavaan`, 'library(lavaan)', ''];
+  const raw = p.data?.kind === 'raw';
+  const lines = [`# ${p.name} – ${m0.name}`, `# Exported from Semsmith ${APP_VERSION}; reproduces the analysis with lavaan`, 'library(lavaan)', ''];
   if (p.data?.kind === 'cov') {
     const d = p.data;
-    lines.push(`S <- matrix(c(${d.cov.flat().join(', ')}), ${d.names.length}, dimnames = list(c(${d.names.map((n) => JSON.stringify(n)).join(', ')}), c(${d.names.map((n) => JSON.stringify(n)).join(', ')})))`);
+    lines.push(`vars <- c(${d.names.map(q).join(', ')})`, `S <- matrix(c(${d.cov.flat().join(', ')}), ${d.names.length}, dimnames = list(vars, vars))`);
   } else {
-    lines.push(`data <- read.csv(${JSON.stringify(file.replace(/\.(xlsx|tsv|txt|sav)$/i, '.csv'))}, fileEncoding = "UTF-8-BOM", check.names = FALSE)`);
-    if (p.data?.missingCodes.length) lines.push(`data[sapply(data, is.numeric)] <- lapply(data[sapply(data, is.numeric)], function(x) replace(x, x %in% c(${p.data.missingCodes.join(', ')}), NA))`);
-    if (o.filter) lines.push(`data <- data[!is.na(data[[${JSON.stringify(o.filter.column)}]]) & data[[${JSON.stringify(o.filter.column)}]] == ${JSON.stringify(o.filter.value)}, ]`);
+    if (/\.z?sav$/i.test(file)) lines.push(`data <- foreign::read.spss(${q(file)}, to.data.frame = TRUE, use.value.labels = FALSE)   # the file must be in the working folder`);
+    else if (/\.xlsx$/i.test(file)) lines.push(`data <- as.data.frame(readxl::read_excel(${q(file)}))   # needs the readxl package; the file must be in the working folder`);
+    else lines.push(`data <- read.csv(${q(file)}, fileEncoding = "UTF-8-BOM", check.names = FALSE)   # the file must be in the working folder`);
+    if (p.data?.missingCodes.length) lines.push(`data[] <- lapply(data, function(x) if (is.numeric(x)) replace(x, x %in% c(${p.data.missingCodes.join(', ')}), NA) else x)`);
+    // Columns made in Semsmith (reverse-scored items)
+    for (const c of p.data?.columns ?? []) if (c.reverse) lines.push(`data[[${q(c.name)}]] <- ${c.reverse.low + c.reverse.high} - data[[${q(c.reverse.of)}]]`);
+    if (o.filter) lines.push(`data <- data[which(data[[${q(o.filter.column)}]] == ${typeof o.filter.value === 'number' || /^-?\d+(\.\d+)?$/.test(String(o.filter.value)) ? o.filter.value : q(String(o.filter.value))}), ]`);
   }
-  lines.push('', "model <- '", ...writeSyntax(m, true).split('\n').map((l) => '  ' + l), "'", '');
-  const args = ['model', p.data?.kind === 'cov' ? `sample.cov = S, sample.nobs = ${p.data.n}` : 'data = data', 'auto.fix.first = ' + (o.scale === 'marker' ? 'TRUE' : 'FALSE') + (o.scale === 'variance' ? ', std.lv = TRUE' : ''), 'auto.var = TRUE', 'fixed.x = FALSE', 'int.ov.free = TRUE'];
+  // Every specific indirect effect as a defined parameter: unlabelled paths get a label for that
+  let m = m0;
+  const extra: string[] = [];
+  const name = new Map(m.nodes.map((n) => [n.id, n.name]));
+  const ind = indicatorIds(m);
+  const paths = m.edges.filter((e) => e.kind !== 'cov' && !ind.has(e.to));
+  const chains: Edge[][] = [];
+  const walk = (c: Edge[]) => {
+    if (chains.length > 60) return;
+    for (const e of paths) if (e.from === c[c.length - 1].to && !c.some((x) => x.from === e.to)) (chains.push([...c, e]), walk([...c, e]));
+  };
+  paths.forEach((e) => walk([e]));
+  if (chains.length) {
+    const used = new Set(m.edges.map((e) => e.label).filter(Boolean));
+    const label = new Map<string, string>();
+    let k = 1;
+    const need = new Set(chains.flat().map((e) => e.id));
+    m = { ...m, edges: m.edges.map((e) => {
+      if (!need.has(e.id) || e.fixed !== undefined) return e;
+      if (!e.label) while (used.has(`p${k}`)) k++;
+      const l = e.label ?? `p${k++}`;
+      label.set(e.id, l);
+      return { ...e, label: l };
+    }) };
+    const taken = new Set(m.defined.map((d) => d.name));
+    chains.forEach((c, i) => {
+      let n = `ind${i + 1}`;
+      while (taken.has(n)) n += '_';
+      extra.push(`${n} := ${c.map((e) => (e.fixed !== undefined ? String(e.fixed) : label.get(e.id)!)).join('*')}   # ${[name.get(c[0].from), ...c.map((e) => name.get(e.to))].join(' -> ')}`);
+    });
+  }
+  lines.push('', "model <- '", ...[...writeSyntax(m, true).split('\n'), ...extra].map((l) => '  ' + l), "'", '');
+  const base = ['model', raw ? 'data = data' : `sample.cov = S, sample.nobs = ${p.data?.kind === 'cov' ? p.data.n : 0}`, 'auto.fix.first = ' + (o.scale === 'marker' ? 'TRUE' : 'FALSE') + (o.scale === 'variance' ? ', std.lv = TRUE' : ''), 'auto.var = TRUE', 'fixed.x = FALSE'];
+  const args = [...base];
   if (o.estimator === 'mlm') args.push('estimator = "MLM"');
-  if (o.estimator === 'fiml') args.push('missing = "fiml"');
+  if (o.estimator === 'fiml') args.push('missing = "fiml"', 'int.ov.free = TRUE');
   if (o.likelihood === 'wishart' && o.estimator === 'ml') args.push('likelihood = "wishart"');
   lines.push(`fit <- lavaan(${args.join(',\n              ')})`, 'summary(fit, fit.measures = TRUE, standardized = TRUE, rsquare = TRUE)');
-  if (o.bootstrap && p.data?.kind === 'raw') lines.push('', '# Bootstrap intervals (random draws differ between programs)', `boot <- lavaan(${args.join(',\n               ')},\n               se = "bootstrap", bootstrap = ${o.bootstrap})`, 'parameterEstimates(boot, boot.ci.type = "bca.simple", standardized = TRUE)');
+  if (o.bootstrap && raw) {
+    const b = [...base, ...(o.estimator === 'fiml' ? ['missing = "fiml"', 'int.ov.free = TRUE'] : []), 'se = "bootstrap"', `bootstrap = ${o.bootstrap}`];
+    lines.push('', '# Bootstrap intervals; they differ a little between programs because the random samples do', `set.seed(${o.seed})`, `boot <- lavaan(${b.join(',\n               ')})`, `parameterEstimates(boot, boot.ci.type = "bca.simple", level = ${o.ciLevel}, standardized = TRUE)`);
+  }
+  if (o.group && raw && m0.edges.some((e) => e.kind === 'load')) {
+    const cfa = writeSyntax(measurementPart(m0), true).split('\n').map((l) => '  ' + l);
+    lines.push('', `# Measurement invariance across ${o.group}`, "cfa.model <- '", ...cfa, "'", `inv <- function(equal) cfa(cfa.model, data = data, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, 'steps <- list(configural = inv(""), metric = inv("loadings"), scalar = inv(c("loadings", "intercepts")), strict = inv(c("loadings", "intercepts", "residuals")))', 'sapply(steps, fitMeasures, c("chisq", "df", "cfi", "rmsea", "srmr", "bic"))');
+  }
   lines.push('', '# modindices(fit, sort. = TRUE, maximum.number = 15)', '');
   return lines.join('\n');
 }

@@ -1,7 +1,7 @@
 // Files for the researcher: tables in Word and Excel, report text, lavaan syntax, an R script and the diagram.
 import { APP_VERSION, FILE_EXT, type Model, type Project } from '../core/model.ts';
 import type { Result } from '../core/results.ts';
-import { reportText, tables, rScript, invarianceTable, type Table } from '../core/report.ts';
+import { reportText, tables, rScript, invarianceTable, invarianceText, meansTable, type Table } from '../core/report.ts';
 import { writeSyntax } from '../core/syntax.ts';
 import { diagramSvg, DEFAULT_DIAGRAM, type DiagramOptions } from '../core/diagram.ts';
 import type { Invariance } from '../core/invariance.ts';
@@ -199,6 +199,12 @@ export interface ExportInput {
   png?: { data: Buffer; w: number; h: number };
 }
 
+/** Local date, not UTC */
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const cell = (s: string): CellValue => {
   // Numbers go to Excel as numbers, with the typographic minus and dropped zero undone
   const t = s.replace('−', '-').replace(/^(-?)\./, '$10.');
@@ -208,14 +214,16 @@ const cell = (s: string): CellValue => {
 export function makeExport(p: Project, m: Model, kind: ExportKind, o: ExportInput): { fileName: string; data: Buffer | string } {
   const { lang } = o;
   const base = p.models.length > 1 ? `${p.name} ${m.name}` : p.name;
-  const all: Table[] = o.result ? [...tables(o.result, lang), ...(o.invariance ? [invarianceTable(o.invariance, lang)] : [])] : [];
-  const stamp = L(lang, `Semsmith ${APP_VERSION}, ${new Date().toISOString().slice(0, 10)}`, `Semsmith ${APP_VERSION}，${new Date().toISOString().slice(0, 10)}`);
+  const all: (Table & { before?: string })[] = o.result ? [...tables(o.result, lang), ...(o.invariance ? [{ ...invarianceTable(o.invariance, lang), before: invarianceText(o.invariance, lang) }, ...(meansTable(o.invariance, lang) ? [meansTable(o.invariance, lang)!] : [])] : [])] : [];
+  const stamp = L(lang, `Semsmith ${APP_VERSION}, ${today()}`, `Semsmith ${APP_VERSION}，${today()}`);
   switch (kind) {
     case 'docx': {
       const blocks: Block[] = [{ kind: 'title', text: `${p.name}: ${m.name}` }, { kind: 'note', text: stamp }, { kind: 'p', text: reportText(p, m, o.result!, lang) }];
       if (o.png) blocks.push({ kind: 'image', ...o.png }, { kind: 'note', text: L(lang, 'Standardised estimates. * p < .05, ** p < .01, *** p < .001. Dashed: p ≥ .05.', '标准化估计值。* p < .05，** p < .01，*** p < .001。虚线：p ≥ .05。') });
       for (const t of all) {
-        blocks.push({ kind: 'h2', text: t.title }, { kind: 'table', rows: t.rows });
+        blocks.push({ kind: 'h2', text: t.title });
+        if (t.before) blocks.push({ kind: 'p', text: t.before });
+        blocks.push({ kind: 'table', rows: t.rows });
         if (t.note) blocks.push({ kind: 'note', text: t.note });
       }
       blocks.push({ kind: 'h2', text: L(lang, 'Model syntax (lavaan)', '模型语法（lavaan）') }, { kind: 'p', text: writeSyntax(m, true) });

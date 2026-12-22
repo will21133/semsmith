@@ -234,6 +234,7 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
         {r && (
           <div className={fit.stale ? 'stale' : ''}>
             {(r.converged || r.fit.df > 0) && <FitCard r={r} />}
+            {r.filter && <p className="small"><span className="tag">{L(`only rows with ${r.filter}`, `仅使用 ${r.filter} 的行`)}</span></p>}
             <p className="small muted">{L(`N = ${r.n}, ${r.fit.q} free parameters`, `N = ${r.n}，${r.fit.q} 个自由参数`)}</p>
             <Notes r={r} max={4} />
             <button type="button" className="btn small" onClick={openResults}>

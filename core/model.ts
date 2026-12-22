@@ -22,6 +22,8 @@ const columnSchema = z.object({
   values: z.array(z.union([z.number(), z.string(), z.null()])),
   /** Value labels (from SPSS), e.g. {"1": "Female"} */
   labels: z.record(z.string(), z.string()).optional(),
+  /** A reverse-scored copy of another column */
+  reverse: z.object({ of: z.string(), low: z.number(), high: z.number() }).optional(),
 });
 export type Column = z.infer<typeof columnSchema>;
 

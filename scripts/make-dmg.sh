@@ -13,5 +13,10 @@ cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 mkdir -p "$(dirname "$OUT")"
 rm -f "$OUT"
-hdiutil create -volname "Semsmith" -srcfolder "$STAGE" -ov -format UDZO -quiet "$OUT"
+# hdiutil sometimes fails with "Resource busy" on build machines: try again
+for i in 1 2 3 4 5; do
+  if hdiutil create -volname "Semsmith" -srcfolder "$STAGE" -ov -format UDZO "$OUT"; then break; fi
+  [ "$i" = 5 ] && exit 1
+  sleep $((i * 5))
+done
 echo "$OUT"

@@ -1,15 +1,15 @@
 // Results, model comparison, groups, data and syntax.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Download, OctagonAlert } from 'lucide-react';
+import { AlertTriangle, Copy, Download, OctagonAlert } from 'lucide-react';
 import type { Model, Options } from '../../core/model.ts';
 import { describe, mardia, type Describe, type Result } from '../../core/results.ts';
-import { invarianceTable, num, num1, pText, reportText, rScript, tables, type Table } from '../../core/report.ts';
+import { invarianceTable, invarianceText, meansTable, num, num1, pText, reportText, rScript, tables, type Table } from '../../core/report.ts';
 import { chisqDifference, type Invariance } from '../../core/invariance.ts';
 import { nesting } from '../../core/compare.ts';
-import { makeSample, numericColumn, rowFilter } from '../../core/sample.ts';
+import { makeSample, numericColumn, reverseColumn, rowFilter, suspectCodes } from '../../core/sample.ts';
 import { parseSyntax, writeSyntax } from '../../core/syntax.ts';
 import { errText, getLang, L, t } from './i18n.ts';
-import { Segmented, Select, TextInput, toast } from './ui.tsx';
+import { Check, Modal, NumberInput, Segmented, Select, TextInput, toast } from './ui.tsx';
 import type { Ctx } from './Workspace.tsx';
 import { EstimationSettings, FitCard, Notes } from './Inspector.tsx';
 import { Engine } from './analysis.ts';
@@ -85,6 +85,7 @@ export function ResultsPage({ ctx }: { ctx: Ctx }) {
       <div className="page-head">
         <h2>{m.name}</h2>
         <span className="muted">N = {r.n}</span>
+        {r.filter && <span className="tag">{L(`only ${r.filter}`, `仅 ${r.filter}`)}</span>}
         {fit.progress !== null && <span className="muted">{L('Bootstrap', '自助法')} {Math.round(fit.progress * 100)}%</span>}
         <span className="spacer" />
         <button type="button" className="btn small" onClick={() => exportFile('docx')}>
@@ -312,18 +313,18 @@ export function GroupsPage({ ctx, value, onResult }: { ctx: Ctx; value: Invarian
       {err && <p className="error">{err}</p>}
       {value && value.group === g && (
         <>
+          <section className="report-text">
+            <header>
+              <h3>{L('What this means', '结论')}</h3>
+              <button type="button" className="icon-btn" title={t('copy')} aria-label={t('copy')} onClick={() => copyText(invarianceText(value, lang))}>
+                <Copy size={13} />
+              </button>
+            </header>
+            <p>{invarianceText(value, lang)}</p>
+          </section>
           <TableView x={invarianceTable(value, lang)} mark={(_, c) => (c === L('no', '否') ? 'low' : '')} />
           {value.dropped > 0 && <p className="muted small">{L(`${value.dropped} rows with missing values were left out.`, `有 ${value.dropped} 行因缺失值未纳入。`)}</p>}
-          {value.steps.slice(1, 3).every((s) => s.holds) ? (
-            <TableView
-              x={{
-                title: L(`Factor means compared with ${value.groups[0].value}`, `潜变量均值，与 ${value.groups[0].value} 相比`),
-                rows: [[L('Factor', '潜变量'), L('Group', '组'), L('Difference', '差值'), 'SE', 'z', 'p'], ...value.latentMeans.map((x) => [x.factor, x.group, num(x.est), num(x.se), num(x.z, 2), pText(x.p)])],
-              }}
-            />
-          ) : (
-            <p className="muted small">{L('Scalar invariance does not hold, so factor means are not compared.', '强不变性不成立，因此不比较潜变量均值。')}</p>
-          )}
+          {meansTable(value, lang) && <TableView x={meansTable(value, lang)!} />}
         </>
       )}
     </div>
@@ -333,7 +334,7 @@ export function GroupsPage({ ctx, value, onResult }: { ctx: Ctx; value: Invarian
 // ---------- Data ----------
 
 export function DataPage({ ctx }: { ctx: Ctx }) {
-  const { p, m, apply, setOptions, importFile } = ctx;
+  const { p, m, apply, setOptions, importFile, dialog } = ctx;
   const d = p.data;
   const stats = useMemo(() => {
     if (d?.kind !== 'raw') return [];
@@ -373,6 +374,7 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
         </button>
       </div>
     );
+  const codes = d.kind === 'raw' ? suspectCodes(d) : [];
   const text = d.kind === 'raw' ? d.columns.filter((c) => new Set(c.values.map(String)).size <= 30) : [];
   const fc = d.kind === 'raw' && p.options.filter ? d.columns.find((c) => c.name === p.options.filter!.column) : undefined;
   return (
@@ -412,12 +414,25 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
               )}
             </label>
           </div>
+          {codes.length > 0 && (
+            <ul className="notes" style={{ maxWidth: 860 }}>
+              <li className="warn">
+                <AlertTriangle size={14} />
+                <span>
+                  {L(`Probably “no answer” and not real values: ${codes.map((s) => `${s.code} in ${s.columns.map((c) => `${c.name} (${c.count})`).join(', ')}`).join('; ')}.`, `很可能表示“未回答”，不是真实数值：${codes.map((s) => `${s.columns.map((c) => `${c.name}（${c.count} 个）`).join('、')} 中的 ${s.code}`).join('；')}。`)}{' '}
+                  <button type="button" className="btn small" onClick={() => apply({ set: { data: { ...d, missingCodes: [...new Set([...d.missingCodes, ...codes.map((s) => s.code)])] } } }, L('Missing-value codes', '缺失值代码'))}>
+                    {L('Treat as missing', '设为缺失')}
+                  </button>
+                </span>
+              </li>
+            </ul>
+          )}
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
                   <th>{L('Variable', '变量')}</th>
-                  {['n', L('Missing', '缺失'), L('Mean', '均值'), 'SD', L('Min', '最小'), L('Max', '最大'), L('Skewness', '偏度'), L('Kurtosis', '峰度')].map((h) => (
+                  {['n', L('Missing', '缺失'), L('Mean', '均值'), 'SD', L('Min', '最小'), L('Max', '最大'), L('Skewness', '偏度'), L('Kurtosis', '峰度'), ''].map((h) => (
                     <th key={h} className="num">
                       {h}
                     </th>
@@ -433,9 +448,17 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
                         <td key={j} className={`num${(j === 6 && Math.abs(x.s!.skew) > 2) || (j === 7 && Math.abs(x.s!.kurtosis) > 7) ? ' low' : ''}`}>
                           {v}
                         </td>
-                      ))
+                      )).concat(
+                        <td key="rev">
+                          {!d.columns.find((c) => c.name === x.name)?.reverse && x.s.max > x.s.min && (
+                            <button type="button" className="link small" title={L('For negatively worded items: turns the scale round', '用于反向题：把量表方向倒过来')} onClick={() => dialog(<ReverseDialog ctx={ctx} name={x.name} min={x.s!.min} max={x.s!.max} onClose={() => dialog(null)} />)}>
+                              {L('Reverse…', '反向计分…')}
+                            </button>
+                          )}
+                        </td>,
+                      )
                     ) : (
-                      <td colSpan={8} className="muted">
+                      <td colSpan={9} className="muted">
                         {x.text}
                       </td>
                     )}
@@ -469,6 +492,61 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Reverse-score an item: a new column, used in the models in place of the original. */
+function ReverseDialog({ ctx, name, min, max, onClose }: { ctx: Ctx; name: string; min: number; max: number; onClose: () => void }) {
+  const { p, apply } = ctx;
+  const [lo, setLo] = useState<number | null>(min);
+  const [hi, setHi] = useState<number | null>(max);
+  const [swap, setSwap] = useState(true);
+  const used = p.models.filter((m) => m.nodes.some((n) => n.kind === 'observed' && n.name === name));
+  const as = `${name}_r`;
+  const ok = lo !== null && hi !== null && lo <= min && hi >= max && lo < hi;
+  const run = () => {
+    if (!ok || p.data?.kind !== 'raw') return;
+    const upsert = swap ? used.map((m) => ({ ...m, nodes: m.nodes.map((n) => (n.kind === 'observed' && n.name === name ? { ...n, name: as } : n)) })) : [];
+    apply({ set: { data: reverseColumn(p.data, name, lo, hi, as) }, ...(upsert.length ? { upsert } : {}) }, L('Reverse-score', '反向计分'));
+    toast(L(`${as} added`, `已添加 ${as}`));
+    onClose();
+  };
+  return (
+    <Modal
+      title={L(`Reverse-score ${name}`, `反向计分：${name}`)}
+      onClose={onClose}
+      width={420}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancel')}
+          </button>
+          <button type="button" className="btn primary" disabled={!ok} onClick={run}>
+            {L('Add the reversed item', '添加反向后的题目')}
+          </button>
+        </>
+      }
+    >
+      <p className="muted">{L('Give the ends of the answer scale, also if nobody chose them (for example 1 and 7).', '填写量表的两端，即使没有人选过（例如 1 和 7）。')}</p>
+      <div className="pair">
+        <label className="row">
+          <span className="row-label">{L('Lowest', '最低')}</span>
+          <span className="row-control">
+            <NumberInput value={lo} nullable live onChange={setLo} />
+          </span>
+        </label>
+        <label className="row">
+          <span className="row-label">{L('Highest', '最高')}</span>
+          <span className="row-control">
+            <NumberInput value={hi} nullable live onChange={setHi} />
+          </span>
+        </label>
+      </div>
+      <p className="small">
+        {as} = {lo !== null && hi !== null ? lo + hi : '…'} − {name}
+      </p>
+      {used.length > 0 && <Check checked={swap} onChange={setSwap} label={L(`Use ${as} in the models that contain ${name}`, `在含有 ${name} 的模型里改用 ${as}`)} />}
+    </Modal>
   );
 }
 

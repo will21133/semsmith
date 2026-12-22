@@ -60,7 +60,14 @@ test('same results as lavaan: robust ML (Satorra–Bentler)', () => {
   }
 });
 
-test('same modification indices as lavaan', () => {
+test('same modification indices as lavaan, with complete and incomplete data', () => {
+  const m = run('fiml', { estimator: 'fiml' });
+  for (const x of ref.fiml.mi) {
+    const y = m.mi.find((z) => z.op === x.op && ((z.lhs === x.lhs && z.rhs === x.rhs) || (x.op === '~~' && z.lhs === x.rhs && z.rhs === x.lhs)));
+    assert.ok(y, `${x.lhs} ${x.op} ${x.rhs}`);
+    near(y.mi, x.mi, 5e-3, 'MI, FIML');
+    near(y.epc, x.epc, 5e-3, 'EPC, FIML');
+  }
   const r = run('cfa');
   for (const x of ref.cfa.mi) {
     const y = r.mi.find((z) => z.op === x.op && ((z.lhs === x.lhs && z.rhs === x.rhs) || (x.op === '~~' && z.lhs === x.rhs && z.rhs === x.lhs)));

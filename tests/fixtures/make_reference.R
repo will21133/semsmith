@@ -50,7 +50,7 @@ set.seed(11)
 for (v in paste0("x", c(2, 5, 7, 9))) miss[[v]][sample(nrow(miss), 40)] <- NA
 miss$x1[miss$x4 > 4.2][1:10] <- NA
 write.csv(miss, file.path(dir, "holzinger_missing.csv"), row.names = FALSE, na = "")
-out$fiml <- pack(cfa(hsm, miss, missing = "fiml"), hsm, "holzinger_missing")
+out$fiml <- pack(cfa(hsm, miss, missing = "fiml"), hsm, "holzinger_missing", TRUE)
 out$listwise <- pack(cfa(hsm, miss), hsm, "holzinger_missing")
 
 # Path model with two mediators (simulated)

@@ -49,7 +49,7 @@ const CFA = 'visual =~ x1 + x2 + x3\ntextual =~ x4 + x5 + x6\nspeed =~ x7 + x8 +
 
 test('tools are listed with descriptions', async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 16);
+  assert.equal(tools.length, 17);
   for (const t of tools) assert.ok((t.description ?? '').length > 30, t.name);
   assert.match(client.getInstructions() ?? '', /lavaan syntax/);
 });
@@ -76,7 +76,8 @@ test('an assistant imports data, builds, fits, checks and reports a measurement 
   r = await call('reliability', { project: 'HS' });
   assert.equal(r.data.factors[1].alpha, 0.883);
   r = await call('test_invariance', { project: 'HS', group: 'school' });
-  assert.match(r.data.reading, /up to the metric level/);
+  assert.match(r.data.reading, /Metric invariance held, but scalar invariance did not/);
+  assert.deepEqual(r.data.items_that_differ.items.slice(0, 2).map((x: any) => x.item).sort(), ['x3', 'x7']);
   r = await call('set_model', { project: 'HS', name: 'One factor', syntax: 'g =~ x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8 + x9' });
   r = await call('compare_models', { project: 'HS' });
   assert.equal(r.data.models.length, 2);
@@ -144,4 +145,54 @@ test('a correlation matrix from a paper', async () => {
   assert.match(r.text, /raw data/);
   r = await call('import_covariance', { project: 'Paper', names: ['a', 'b'], matrix: [[1, 0.5], [0.4, 1]], n: 100 });
   assert.match(r.text, /not symmetric/);
+});
+
+test('round 1 of user tests: reversed items, filters that stay visible, codes, labels, impossible matrices', async () => {
+  // 300 people, one factor, item c worded the other way round, -99 for no answer
+  const rows = ['g,a,b,c,d'];
+  let s = 1;
+  const rnd = () => ((s = (s * 48271) % 2147483647) / 2147483647) * 2 - 1;
+  const lim = (x: number) => Math.min(7, Math.max(1, Math.round(4 + x)));
+  for (let i = 0; i < 300; i++) {
+    const f = 1.6 * (rnd() + rnd());
+    const e = () => 0.9 * (rnd() + rnd());
+    rows.push([1 + (i % 2), lim(f + e()), i % 60 === 0 ? -99 : lim(f + e()), 8 - lim(f + e()), lim(f + e())].join(','));
+  }
+  const file = join(dir, 'reversed.csv');
+  writeFileSync(file, rows.join('\n'));
+  await call('create_project', { name: 'Rev' });
+  let r = await call('import_data', { project: 'Rev', path: file });
+  assert.match(r.data.warning, /-99 in b \(5 rows\)/);
+  await call('set_model', { project: 'Rev', syntax: 'F =~ a + b + c + d' });
+  r = await call('fit_model', { project: 'Rev' });
+  assert.match(r.data.notes.join(' '), /-99 in b \(5\)/, 'the warning is repeated with the results');
+  await call('import_data', { project: 'Rev', path: file, missing_codes: [-99] });
+  r = await call('fit_model', { project: 'Rev', estimator: 'robust' });
+  assert.match(r.data.notes.join(' '), /c loads on F against the other items/);
+  assert.match((await call('report', { project: 'Rev' })).text, /c loaded negatively/);
+  r = await call('reverse_items', { project: 'Rev', items: ['c'], low: 1, high: 7 });
+  assert.deepEqual(r.data, { added: ['c_r'], models_updated: ['Model 1'] });
+  r = await call('reliability', { project: 'Rev' });
+  assert.equal(r.data.factors[0].treated_as_reversed, undefined);
+  r = await call('reverse_items', { project: 'Rev', items: ['a'], low: 1, high: 5 });
+  assert.match(r.text, /outside 1–5/);
+  // A saved filter is named in every answer
+  await call('fit_model', { project: 'Rev', filter_column: 'g', filter_value: 2 });
+  r = await call('modification_indices', { project: 'Rev' });
+  assert.match(r.data.only_rows_where, /g = 2/);
+  assert.match((await call('report', { project: 'Rev' })).text, /only rows with g = 2/);
+  r = await call('test_invariance', { project: 'Rev', group: 'g' });
+  assert.match(r.text, /limited to rows where g = 2/);
+  await call('fit_model', { project: 'Rev', filter_column: '' });
+  r = await call('fit_model', { project: 'Rev', estimator: 'WLSMV' });
+  assert.match(r.text, /mlm \(robust/);
+  r = await call('set_model', { project: 'Rev', name: 'arrow', syntax: 'a -> b' });
+  assert.match(r.text, /b ~ a/);
+  r = await call('import_covariance', { project: 'Rev', names: ['x', 'y'], matrix: [[1], [1.4, 1]], n: 100 });
+  assert.match(r.text, /impossible/);
+  // One model that cannot be estimated does not stop the comparison
+  await call('set_model', { project: 'HS', name: 'bad', syntax: 'f =~ x1 + x2' });
+  r = await call('compare_models', { project: 'HS' });
+  assert.equal(r.data.models.length, 2);
+  assert.equal(r.data.not_estimated[0].model, 'bad');
 });

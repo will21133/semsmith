@@ -46,6 +46,8 @@ export interface CompileOptions {
   groups?: string[];
   /** Parameters held equal across groups. */
   equal?: ('loadings' | 'intercepts' | 'residuals')[];
+  /** Items whose loading or intercept may still differ between groups (partial invariance) */
+  exempt?: { loadings?: string[]; intercepts?: string[] };
 }
 
 const quote = (s: string) => s;
@@ -118,8 +120,8 @@ export function compile(m: Model, o: CompileOptions = {}): Spec {
       const a = idx.get(e.from)!;
       const b = idx.get(e.to)!;
       const isLoad = e.kind === 'load' && nodes[a].kind === 'latent';
-      const fixed = e.fixed ?? (marker.has(e.id) && !(equal.has('loadings') && false) ? 1 : undefined);
-      add('A', b, a, isLoad ? '=~' : '~', isLoad ? names[a] : names[b], isLoad ? names[b] : names[a], { fixed, label: fixed === undefined ? e.label : undefined, edge: e.id, eq: isLoad && equal.has('loadings') });
+      const fixed = e.fixed ?? (marker.has(e.id) ? 1 : undefined);
+      add('A', b, a, isLoad ? '=~' : '~', isLoad ? names[a] : names[b], isLoad ? names[b] : names[a], { fixed, label: fixed === undefined ? e.label : undefined, edge: e.id, eq: isLoad && equal.has('loadings') && !o.exempt?.loadings?.includes(names[b]) });
     }
     nodes.forEach((n, i) => {
       const fixed = n.varFixed ?? (unitVar.has(n.id) && !(g > 0 && equal.has('loadings')) ? 1 : undefined);
@@ -146,7 +148,7 @@ export function compile(m: Model, o: CompileOptions = {}): Spec {
     }
     if (o.means) {
       nodes.forEach((n, i) => {
-        if (i < p) add('M', i, 0, '~1', names[i], '', { eq: equal.has('intercepts') });
+        if (i < p) add('M', i, 0, '~1', names[i], '', { eq: equal.has('intercepts') && !o.exempt?.intercepts?.includes(names[i]) });
         else if (g > 0 && equal.has('intercepts')) add('M', i, 0, '~1', names[i], '', {});
         else add('M', i, 0, '~1', names[i], '', { fixed: 0 });
       });

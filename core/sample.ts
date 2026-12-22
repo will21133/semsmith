@@ -61,6 +61,36 @@ export function rowFilter(d: RawData, options: Pick<Options, 'filter'>): number[
   return all.filter((i) => String(c.values[i]) === String(options.filter!.value));
 }
 
+/** Values such as -99 or 999 that lie far outside everything else in a column: usually "no answer". */
+export function suspectCodes(d: RawData, names?: string[]): { code: number; columns: { name: string; count: number }[] }[] {
+  const miss = new Set(d.missingCodes);
+  const out = new Map<number, { name: string; count: number }[]>();
+  for (const c of d.columns) {
+    if (names && !names.includes(c.name)) continue;
+    const v = c.values.filter((x): x is number => typeof x === 'number' && !miss.has(x));
+    for (const code of [-9, -99, -999, -9999, 99, 999, 9999]) {
+      const n = v.filter((x) => x === code).length;
+      if (!n || n > v.length / 2) continue;
+      const rest = v.filter((x) => x !== code);
+      if (!rest.length) continue;
+      const mx = rest.reduce((a, b) => Math.max(a, Math.abs(b)), 0);
+      const outside = code < 0 ? rest.every((x) => x >= 0) : true;
+      if (outside && Math.abs(code) > (code < 0 ? 1 : 5) * mx) out.set(code, [...(out.get(code) ?? []), { name: c.name, count: n }]);
+    }
+  }
+  return [...out].map(([code, columns]) => ({ code, columns }));
+}
+
+/** A copy of a column with its scale turned round: low + high − x. */
+export function reverseColumn(d: RawData, name: string, low: number, high: number, as: string): RawData {
+  const v = numericColumn(d, name);
+  const values = Array.from(v, (x) => (Number.isNaN(x) ? null : low + high - x));
+  const at = d.columns.findIndex((c) => c.name === name);
+  const columns = d.columns.filter((c) => c.name !== as);
+  columns.splice(at + 1, 0, { name: as, values, reverse: { of: name, low, high } });
+  return { ...d, columns };
+}
+
 /** Values of a grouping column, in order of first appearance, with counts. */
 export function groupLevels(d: RawData, column: string, rows: number[]): { value: string; rows: number[] }[] {
   const c = d.columns.find((x) => x.name === column);

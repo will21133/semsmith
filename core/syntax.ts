@@ -57,6 +57,12 @@ export function parseSyntax(text: string, prev?: Model): Model {
   const equal: [string, string][] = [];
   for (const line of stmts) {
     let m: RegExpMatchArray | null;
+    const arrow = line.match(/^([^-<>]+?)\s*(?:<->|->|<-)\s*(.+)$/);
+    if (arrow) {
+      const [l, r] = [arrow[1].trim(), arrow[2].trim()];
+      const say = /<->/.test(line) ? `${l} ~~ ${r}` : /<-/.test(line) ? `${l} ~ ${r}` : `${r} ~ ${l}`;
+      err(line, `Arrows are not used here. Write “${say}”, or “factor =~ item” for a measurement`, `这里不用箭头。请写成“${say}”；测量关系写成“潜变量 =~ 题目”`);
+    }
     if ((m = line.match(/^(.+?):=(.+)$/))) {
       const name = m[1].trim();
       if (!NAME.test(name)) err(line, `“${name}” is not a valid name`, `“${name}”不是有效的名称`);

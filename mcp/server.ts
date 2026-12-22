@@ -6,12 +6,13 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, isAbsolute } from 'node:path';
 import { APP_VERSION, UserError, emptyProject, findModel, newId, optionsSchema, type Model, type Options, type Project } from '../core/model.ts';
 import { parseSyntax, writeSyntax } from '../core/syntax.ts';
-import { analyze, describe as describeColumn, mardia, type Effect, type Estimate, type Result } from '../core/results.ts';
+import { analyze, filterLabel, describe as describeColumn, mardia, type Effect, type Estimate, type Result } from '../core/results.ts';
 import { chisqDifference, invariance } from '../core/invariance.ts';
 import { compile } from '../core/spec.ts';
+import { chol, fromRows } from '../core/linalg.ts';
 import { nesting } from '../core/compare.ts';
-import { makeSample, numericColumn, rowFilter } from '../core/sample.ts';
-import { reportText, tables, verdicts, invarianceTable, type Table } from '../core/report.ts';
+import { makeSample, numericColumn, reverseColumn, rowFilter, suspectCodes } from '../core/sample.ts';
+import { reportText, tables, verdicts, invarianceText, type Table } from '../core/report.ts';
 import { Store } from '../app/store.ts';
 import { DATA_EXT, importData } from '../app/importers.ts';
 import { makeExport, EXPORT_KINDS } from '../app/exporters.ts';
@@ -72,17 +73,22 @@ Only summary statistics are returned, never the rows of the data.`,
     if (clash.length) throw new UserError(`${clash.join(', ')}: a factor cannot have the same name as a column of the data. Rename the factor.`);
   };
   const optionShape = {
-    estimator: z.enum(['ml', 'mlm', 'fiml']).optional().describe('ml: maximum likelihood (default). mlm: robust standard errors and Satorra–Bentler χ² for non-normal data, complete rows only. fiml: ML that uses rows with missing values'),
+    estimator: z.string().max(20).optional().describe('ml: maximum likelihood (default). mlm: robust standard errors and Satorra–Bentler χ² for non-normal data, complete rows only. fiml: ML that uses rows with missing values'),
     bootstrap: z.number().int().min(0).max(20000).optional().describe('Bootstrap resamples for confidence intervals, e.g. 2000 or 5000; 0 = none. Recommended for indirect effects'),
     ci_level: z.number().min(0.5).max(0.999).optional().describe('Confidence level, default 0.95'),
     chisq_convention: z.enum(['normal', 'wishart']).optional().describe('normal: N as in lavaan and Mplus (default); wishart: N − 1 as in Amos and LISREL'),
     filter_column: z.string().optional().describe('Use only rows where this column equals filter_value; "" removes the filter'),
     filter_value: z.union([z.string(), z.number()]).optional(),
   };
-  type Opt = { estimator?: Options['estimator']; bootstrap?: number; ci_level?: number; chisq_convention?: Options['likelihood']; filter_column?: string; filter_value?: string | number };
+  type Opt = { estimator?: string; bootstrap?: number; ci_level?: number; chisq_convention?: Options['likelihood']; filter_column?: string; filter_value?: string | number };
   const withOptions = (p: Project, a: Opt): Options => {
     const o: Options = { ...p.options };
-    if (a.estimator) o.estimator = a.estimator;
+    if (a.estimator) {
+      const e = a.estimator.trim().toLowerCase();
+      const known: Record<string, Options['estimator']> = { ml: 'ml', mlm: 'mlm', robust: 'mlm', mlr: 'mlm', sb: 'mlm', 'satorra-bentler': 'mlm', fiml: 'fiml' };
+      if (!known[e]) throw new UserError(`Estimator “${a.estimator}” is not available. Use ml, mlm (robust, Satorra–Bentler) or fiml (rows with missing values). WLSMV and other estimators for ordinal data are not implemented.`);
+      o.estimator = known[e];
+    }
     if (a.bootstrap !== undefined) o.bootstrap = a.bootstrap;
     if (a.ci_level !== undefined) o.ciLevel = a.ci_level;
     if (a.chisq_convention) o.likelihood = a.chisq_convention;
@@ -99,7 +105,9 @@ Only summary statistics are returned, never the rows of the data.`,
     return optionsSchema.parse(o);
   };
   const cache = new Map<string, Result>();
-  const run = (id: string, p: Project, m: Model): Result => {
+  /** `plain`: without bootstrap, for answers that do not need intervals */
+  const run = (id: string, p0: Project, m: Model, plain = false): Result => {
+    const p = plain && p0.options.bootstrap ? { ...p0, options: { ...p0.options, bootstrap: 0 } } : p0;
     const key = `${id}:${store.rev(id)}:${m.id}:${JSON.stringify(p.options)}`;
     let r = cache.get(key);
     if (!r) {
@@ -117,6 +125,8 @@ Only summary statistics are returned, never the rows of the data.`,
     return { id, p: store.change(id, { set: { options } }).project };
   };
 
+  /** Said in every answer, because a filter set earlier is easy to forget */
+  const limited = (r: Result) => (r.filter ? { only_rows_where: `${r.filter} (a saved filter; remove it with filter_column: "")` } : {});
   const usable = (r: Result) => r.converged && !r.notes.some((n) => n.level === 'error');
   const notesOf = (r: Result) => r.notes.map((n) => `${n.level === 'info' ? 'note' : n.level}: ${n.en}`);
   const fitOut = (r: Result) => {
@@ -211,13 +221,13 @@ Only summary statistics are returned, never the rows of the data.`,
       const d = { ...(r.data as Extract<Project['data'], { kind: 'raw' }>), missingCodes: missing_codes ?? [] };
       store.change(id, { set: { data: d } });
       const text = d.columns.filter((c) => c.values.some((v) => typeof v === 'string')).map((c) => c.name);
-      const codes = [-9, -99, -999, 99, 999, 9999].filter((k) => !d.missingCodes.includes(k) && d.columns.some((c) => { const v = c.values.filter((x): x is number => typeof x === 'number'); const rest = v.filter((x) => x !== k); return rest.length < v.length && rest.length > 0 && Math.abs(k) > 5 * Math.max(...rest.map(Math.abs)); }));
+      const codes = suspectCodes(d);
       const broken = p.models.filter((m) => m.nodes.some((x) => x.kind === 'observed' && !d.columns.some((c) => c.name === x.name))).map((m) => m.name);
       return {
         rows: r.rows,
         variables: d.columns.map((c) => c.name),
         text_columns: text.length ? text : undefined,
-        warning: codes.length ? `${codes.join(', ')} appears far outside the range of a variable and may be a missing-value code. If so, call import_data again with missing_codes.` : undefined,
+        warning: codes.length ? `Probably missing-value codes: ${codes.map((s) => `${s.code} in ${s.columns.map((c) => `${c.name} (${c.count} rows)`).join(', ')}`).join('; ')}. If so, call import_data again with missing_codes: [${codes.map((s) => s.code).join(', ')}].` : undefined,
         models_with_unknown_variables: broken.length ? broken : undefined,
       };
     }),
@@ -247,6 +257,10 @@ Only summary statistics are returned, never the rows of the data.`,
       const corr = full.every((r, i) => Math.abs(r[i] - 1) < 1e-9);
       if (a.sds && (!corr || a.sds.length !== k)) throw new UserError(corr ? `Give ${k} standard deviations.` : 'Standard deviations go with a correlation matrix (ones on the diagonal).');
       if (a.means && a.means.length !== k) throw new UserError(`Give ${k} means.`);
+      const big = full.flatMap((r, i) => r.slice(0, i).map((v, j) => ({ v: v / Math.sqrt(full[i][i] * full[j][j]), i, j }))).find((x) => Math.abs(x.v) > 1);
+      if (full.some((r, i) => !(r[i] > 0))) throw new UserError('The diagonal must be positive (variances, or 1 for correlations).');
+      if (big) throw new UserError(`${a.names[big.j]} and ${a.names[big.i]} would correlate ${big.v.toFixed(2)}, which is impossible. Check the matrix for a typing error.`);
+      if (!chol(fromRows(full), 1e-10)) throw new UserError('No data could have this matrix (it is not positive definite). Check it for a typing error, or for a variable that is a total of others.');
       const cov = a.sds ? full.map((r, i) => r.map((v, j) => v * a.sds![i] * a.sds![j])) : full;
       store.change(id, { set: { data: { kind: 'cov', source: a.source ?? 'matrix', names: a.names, cov, ...(a.means ? { means: a.means } : {}), n: a.n } } });
       return { variables: k, n: a.n, note: corr && !a.sds ? 'Correlations without standard deviations: use the standardised results; unstandardised estimates refer to standardised variables.' : undefined };
@@ -301,6 +315,34 @@ Only summary statistics are returned, never the rows of the data.`,
     }),
   );
 
+  server.registerTool(
+    'reverse_items',
+    {
+      description: 'Reverse-score negatively worded items (low + high − x), e.g. on a 1–7 scale 8 − x. Adds a column named like SA3_r next to the original and, unless told otherwise, uses it in every model in place of the original.',
+      inputSchema: { project, items: z.array(z.string()).min(1).max(100), low: z.number().describe('Lowest possible answer, e.g. 1'), high: z.number().describe('Highest possible answer, e.g. 7'), update_models: z.boolean().optional().describe('Default true') },
+    },
+    wrap(({ project, items, low, high, update_models }: { project: string; items: string[]; low: number; high: number; update_models?: boolean }) => {
+      const { id, p } = open(project);
+      if (p.data?.kind !== 'raw') throw new UserError('Reverse-scoring needs raw data.');
+      if (low >= high) throw new UserError('low must be below high.');
+      let d = p.data;
+      const all = variables(p);
+      const names = new Map<string, string>();
+      for (const v of items) {
+        if (!all.includes(v)) throw new UserError(`No variable “${v}”.${close(v, all).length ? ` Did you mean ${close(v, all).join(', ')}?` : ''}`);
+        const x = numericColumn(d, v);
+        const out = Array.from(x).filter((k) => k < low || k > high);
+        if (out.length) throw new UserError(`${v} has ${out.length} values outside ${low}–${high} (for example ${out[0]}). Check the scale and the missing-value codes first.`);
+        const as = `${v}_r`;
+        d = reverseColumn(d, v, low, high, as);
+        names.set(v, as);
+      }
+      const models = update_models === false ? [] : p.models.filter((m) => m.nodes.some((n) => n.kind === 'observed' && names.has(n.name))).map((m) => ({ ...m, nodes: m.nodes.map((n) => (n.kind === 'observed' && names.has(n.name) ? { ...n, name: names.get(n.name)! } : n)) }));
+      store.change(id, { set: { data: d }, ...(models.length ? { upsert: models } : {}) });
+      return { added: [...names.values()], models_updated: models.map((m) => m.name) };
+    }),
+  );
+
   // ---------- Models ----------
 
   server.registerTool(
@@ -338,7 +380,7 @@ Only summary statistics are returned, never the rows of the data.`,
 
   server.registerTool(
     'delete_model',
-    { description: 'Delete a model from a project (the user can undo by restoring a backup).', inputSchema: { project, model: z.string() }, annotations: { destructiveHint: true } },
+    { description: 'Delete a model from a project. It cannot be undone from here: ask first unless you made the model yourself.', inputSchema: { project, model: z.string() }, annotations: { destructiveHint: true } },
     wrap(({ project, model }: { project: string; model: string }) => {
       const { id, p } = open(project);
       const m = findModel(p, model);
@@ -362,6 +404,7 @@ Only summary statistics are returned, never the rows of the data.`,
       const g = (k: string, v: unknown[]) => (v.length ? { [k]: v } : {});
       return {
         model: m.name,
+        ...limited(r),
         estimator: r.estimator === 'mlm' ? 'robust ML (Satorra–Bentler)' : r.estimator === 'fiml' ? 'FIML' : 'ML',
         usable: usable(r),
         ...(r.notes.length ? { notes: notesOf(r) } : {}),
@@ -381,7 +424,7 @@ Only summary statistics are returned, never the rows of the data.`,
   server.registerTool(
     'effects',
     {
-      description: 'Direct, indirect (total and along each specific path) and total effects, and defined parameters (:=), with confidence intervals. For mediation, use bootstrap 2000–5000.',
+      description: 'Direct, indirect (total and along each specific path) and total effects, and defined parameters (:=), with confidence intervals. For mediation, use bootstrap 2000–5000. Options given here are saved in the project.',
       inputSchema: { project, model, from: z.string().optional(), to: z.string().optional(), ...optionShape },
     },
     wrap((a: { project: string; model?: string; from?: string; to?: string } & Opt) => {
@@ -392,7 +435,7 @@ Only summary statistics are returned, never the rows of the data.`,
       for (const v of [a.from, a.to]) if (v && !names.includes(v)) throw new UserError(`“${v}” is not in the model. Variables: ${names.join(', ')}.`);
       const list = r.effects.filter((e) => e.kind === 'defined' || ((!a.from || e.from === a.from) && (!a.to || e.to === a.to)));
       if (!list.length) throw new UserError('This model has no indirect effects: no variable lies between two others.');
-      return { model: m.name, usable: usable(r), ...(r.notes.some((n) => n.level !== 'info') ? { notes: notesOf(r) } : {}), intervals: r.bootstrap ? `${Math.round(r.ciLevel * 100)}% bias-corrected bootstrap, ${r.bootstrap.used} of ${r.bootstrap.requested} resamples used, seed ${r.bootstrap.seed}` : `${Math.round(r.ciLevel * 100)}% normal-theory (delta method); set bootstrap for better intervals of indirect effects`, effects: list.map(eff) };
+      return { model: m.name, ...limited(r), usable: usable(r), ...(r.notes.some((n) => n.level !== 'info') ? { notes: notesOf(r) } : {}), intervals: r.bootstrap ? `${Math.round(r.ciLevel * 100)}% bias-corrected bootstrap, ${r.bootstrap.used} of ${r.bootstrap.requested} resamples used, seed ${r.bootstrap.seed}` : `${Math.round(r.ciLevel * 100)}% normal-theory (delta method); ${p.data?.kind === 'cov' ? 'bootstrap needs raw data' : 'set bootstrap for better intervals of indirect effects'}`, effects: list.map(eff) };
     }),
   );
 
@@ -402,11 +445,11 @@ Only summary statistics are returned, never the rows of the data.`,
     wrap(({ project, model, limit, min_mi }: { project: string; model?: string; limit?: number; min_mi?: number }) => {
       const { id, p } = open(project);
       const m = findModel(p, model);
-      const r = run(id, p, m);
+      const r = run(id, p, m, true);
       if (!usable(r)) throw new UserError(`The model has no usable solution, so modification indices would mislead. ${notesOf(r)[0] ?? ''}`);
       const list = r.mi.filter((x) => x.mi >= (min_mi ?? 3.84)).slice(0, limit ?? 15);
       const top = r.residuals.cor.flatMap((row, i) => row.slice(0, i).map((v, j) => ({ pair: `${r.residuals.names[j]} – ${r.residuals.names[i]}`, residual_correlation: r3(v)! }))).sort((a, b) => Math.abs(b.residual_correlation) - Math.abs(a.residual_correlation)).slice(0, 8);
-      return { model: m.name, indices: list.map((x) => ({ add: `${x.lhs} ${x.op} ${x.rhs}`, mi: r3(x.mi, 2), epc: r3(x.epc), std_epc: r3(x.stdEpc) })), ...(list.length ? {} : { note: 'Nothing above the threshold.' }), largest_residual_correlations: top, caution: 'Add a parameter only if theory supports it, one at a time, and report that the model was modified after seeing the data.' };
+      return { model: m.name, ...limited(r), indices: list.map((x) => ({ add: `${x.lhs} ${x.op} ${x.rhs}`, mi: r3(x.mi, 2), epc: r3(x.epc), std_epc: r3(x.stdEpc) })), ...(list.length ? {} : { note: 'Nothing above the threshold.' }), largest_residual_correlations: top, caution: 'Add a parameter only if theory supports it, one at a time, and report that the model was modified after seeing the data.' };
     }),
   );
 
@@ -416,12 +459,13 @@ Only summary statistics are returned, never the rows of the data.`,
     wrap(({ project, model }: { project: string; model?: string }) => {
       const { id, p } = open(project);
       const m = findModel(p, model);
-      const r = run(id, p, m);
+      const r = run(id, p, m, true);
       if (!r.reliability.length) throw new UserError('This model has no factors measured by indicators.');
       if (!usable(r)) throw new UserError(`The model has no usable solution. ${notesOf(r)[0] ?? ''}`);
       const L = r.latentCor;
       const problems: string[] = [];
       for (const x of r.reliability) {
+        if (x.reversed.length && x.items.length > 2) problems.push(`${x.reversed.join(', ')} loads against the other items of ${x.factor}: probably reverse-worded and not yet reversed. The values here assume it is reversed; a scale score or α computed from the raw items would be wrong. Use reverse_items.`);
         if (x.cr !== null && x.cr < 0.7) problems.push(`${x.factor}: CR ${r3(x.cr)} is below .70`);
         if (x.ave !== null && x.ave < 0.5) problems.push(`${x.factor}: AVE ${r3(x.ave)} is below .50`);
         for (const i of x.items) if (Math.abs(i.std) < 0.5) problems.push(`${i.name} loads only ${r3(i.std)} on ${x.factor}`);
@@ -438,7 +482,8 @@ Only summary statistics are returned, never the rows of the data.`,
         );
       return {
         model: m.name,
-        factors: r.reliability.map((x) => ({ factor: x.factor, items: x.items.length, alpha: r3(x.alpha), cr: r3(x.cr), ave: r3(x.ave) })),
+        ...limited(r),
+        factors: r.reliability.map((x) => ({ factor: x.factor, items: x.items.length, ...(x.reversed.length && x.items.length > 2 ? { treated_as_reversed: x.reversed } : {}), alpha: r3(x.alpha), cr: r3(x.cr), ave: r3(x.ave) })),
         ...(L ? { factor_correlations: Object.fromEntries(L.names.flatMap((a, i) => L.names.slice(0, i).map((b, j) => [`${b} – ${a}`, { r: r3(L.cor[i][j]), htmt: r3(L.htmt[i][j]) }]))), sqrt_ave: Object.fromEntries(L.names.map((n, i) => [n, r3(L.cor[i][i])])) } : {}),
         below_usual_thresholds: problems.length ? problems : 'none',
       };
@@ -453,9 +498,21 @@ Only summary statistics are returned, never the rows of the data.`,
       const list = models ? models.map((m) => findModel(p, m)) : p.models;
       if (list.length < 2) throw new UserError('Give at least two models. Add another with set_model and a new name.');
       const o = { ...p, options: { ...p.options, bootstrap: 0 } };
-      const rs = list.map((m) => ({ m, r: run(id, o, m) }));
+      const failed: { model: string; error: string }[] = [];
+      const rs = list.flatMap((m) => {
+        try {
+          return [{ m, r: run(id, o, m, true) }];
+        } catch (e) {
+          failed.push({ model: m.name, error: e instanceof UserError ? e.message : String(e) });
+          return [];
+        }
+      });
+      if (rs.length < 2) throw new UserError(`Fewer than two of these models can be estimated. ${failed.map((x) => `${x.model}: ${x.error}`).join(' ')}`);
       const base = rs[0];
       return {
+        ...limited(base.r),
+        ...(p.options.estimator === 'mlm' ? { chisq_is: 'Satorra–Bentler scaled; differences use the scaled difference test (2001)' } : {}),
+        ...(failed.length ? { not_estimated: failed } : {}),
         models: rs.map(({ m, r }) => ({ model: m.name, usable: usable(r), n: r.n, chisq: r3(r.fit.scaled?.chisq ?? r.fit.chisq), df: r.fit.df, p: rp(r.fit.scaled?.p ?? r.fit.p), cfi: r3(r.fit.scaled?.cfi ?? r.fit.cfi), tli: r3(r.fit.scaled?.tli ?? r.fit.tli), rmsea: r3(r.fit.scaled?.rmsea ?? r.fit.rmsea), srmr: r3(r.fit.srmr), aic: r3(r.fit.aic, 1), bic: r3(r.fit.bic, 1) })),
         [`compared_with_${base.m.name}`]: rs.slice(1).map(({ m, r }) => {
           const nest = nesting(base.m, m);
@@ -472,21 +529,25 @@ Only summary statistics are returned, never the rows of the data.`,
 
   server.registerTool(
     'test_invariance',
-    { description: 'Measurement invariance across groups (e.g. gender, school): configural, metric, scalar and strict models with Δχ², ΔCFI, ΔRMSEA, and factor mean differences. Use a measurement model (CFA).', inputSchema: { project, model, group: z.string().describe('Column that defines the groups'), values: z.array(z.string()).optional().describe('Only these groups') }, annotations: { readOnlyHint: true } },
+    { description: 'Measurement invariance across groups (e.g. gender, school): configural, metric, scalar and strict models with Δχ², ΔCFI, ΔRMSEA, and factor mean differences. Uses the measurement part of the model (factors and items); paths between factors are ignored. When a level fails, names the items responsible.', inputSchema: { project, model, group: z.string().describe('Column that defines the groups'), values: z.array(z.string()).optional().describe('Only these groups (labels or codes)') }, annotations: { readOnlyHint: true } },
     wrap(({ project, model, group, values }: { project: string; model?: string; group: string; values?: string[] }) => {
       const { p } = open(project);
       const m = findModel(p, model);
       const all = variables(p);
+      if (p.data?.kind === 'cov') throw new UserError('Comparing groups needs raw data; this project has a covariance matrix.');
       if (!all.includes(group)) throw new UserError(`No column “${group}”.${close(group, all).length ? ` Did you mean ${close(group, all).join(', ')}?` : ''}`);
       const v = invariance(p, m, group, values);
       const last = v.steps.findIndex((s) => s.holds === false);
       const names = { configural: 'configural', metric: 'metric', scalar: 'scalar', strict: 'strict' };
       return {
         model: m.name,
+        ...(p.options.filter ? { only_rows_where: `${p.options.filter.column} = ${filterLabel(p.data, p.options.filter)} (a saved filter)` } : {}),
+        ...(v.pathsIgnored ? { note: 'This model has paths between factors; they were ignored and all factors were left free to covary, so the results are those of the measurement model.' } : {}),
         groups: v.groups,
         rows_dropped: v.dropped || undefined,
         steps: v.steps.map((s) => ({ level: names[s.level], converged: s.converged, chisq: r3(s.fit.chisq), df: s.fit.df, cfi: r3(s.fit.cfi), rmsea: r3(s.fit.rmsea), srmr: r3(s.fit.srmr), ...(s.dDf !== undefined ? { delta_chisq: r3(s.dChisq), delta_df: s.dDf, p: rp(s.dP), delta_cfi: r3(s.dCfi), delta_rmsea: r3(s.dRmsea), holds: s.holds } : {}) })),
-        reading: last < 0 ? 'All levels hold by the ΔCFI ≥ −.010 and ΔRMSEA ≤ .015 rule.' : `Invariance holds up to the ${v.steps[last - 1].level} level; ${v.steps[last].level} invariance is not supported.${last <= 2 ? ' Group means of the factors should not be compared without partial invariance.' : ''}`,
+        reading: invarianceText(v, 'en'),
+        ...(v.differs?.items.length ? { items_that_differ: { parameter: v.differs.level === 'metric' ? 'loading' : 'intercept', items: v.differs.items.map((x) => ({ item: x.item, chisq_drop_if_freed: r3(x.dChisq, 2), p: rp(x.p) })) } } : {}),
         ...(last < 0 || last > 2 ? { factor_mean_differences: v.latentMeans.map((x) => ({ factor: x.factor, group: `${x.group} vs ${v.groups[0].value}`, difference: r3(x.est), se: r3(x.se), p: rp(x.p) })) } : {}),
       };
     }),
@@ -527,6 +588,5 @@ Only summary statistics are returned, never the rows of the data.`,
       return { saved: s.path, ...(kind === 'docx' ? { note: 'The Word file made here has no picture; exporting from the app adds the path diagram.' } : {}) };
     }),
   );
-  void invarianceTable;
   return server;
 }

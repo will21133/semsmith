@@ -1,9 +1,9 @@
 // Everything the user sees after fitting: estimates, fit indices, effects, modification indices, reliability, warnings.
 import { UserError, type Model, type Options, type Project } from './model.ts';
 import { compile, type Element, type Op, type Spec } from './spec.ts';
-import { makeSample, groupFromRows, type GroupSample, type Sample } from './sample.ts';
-import { fit, refit, evaluate, candidateScores, caseScores, implied, weight, type FitResult, type GroupState } from './estimate.ts';
-import { mat, mul, transpose, chol, cholLogdet, spdInverse, pick, eigenSym, matVec, type Mat } from './linalg.ts';
+import { makeSample, groupFromRows, suspectCodes, type GroupSample, type Sample } from './sample.ts';
+import { fit, refit, evaluate, information, candidateScores, caseScores, implied, weight, type FitResult, type GroupState } from './estimate.ts';
+import { mat, mul, transpose, inverse, chol, cholLogdet, spdInverse, pick, eigenSym, matVec, type Mat } from './linalg.ts';
 import { pnorm, qnorm, pchisqUpper, pnchisqUpper } from './dist.ts';
 import { evalExpr, parseExpr, exprNames } from './expr.ts';
 
@@ -96,6 +96,8 @@ export interface ModIndex {
 }
 export interface Reliability {
   factor: string;
+  /** Items that load against the others; α, CR and AVE are calculated as if they had been reversed */
+  reversed: string[];
   items: { name: string; std: number }[];
   alpha: number | null;
   cr: number | null;
@@ -110,6 +112,8 @@ export interface Result {
   total: number;
   dropped: number;
   missingCells: number;
+  /** Rows used, when the analysis is limited to some of them: "gender = Female" */
+  filter?: string;
   converged: boolean;
   iterations: number;
   notes: Note[];
@@ -713,8 +717,8 @@ export function modIndices(spec: Spec, sample: Sample, r: FitResult, wishart: bo
   for (const e of spec.elements) if (e.mat === 'S' && e.i === e.j) resid[e.i] = e.par >= 0 ? r.theta[e.par] : e.value;
   void p;
   const out: ModIndex[] = [];
-  // Expected information is what modification indices are defined with
-  const Vexp = r.info && sample.groups[0].patterns ? V : V;
+  // Score, own and cross information here are expected ones, so the free parameters need the expected inverse too
+  const Vexp = sample.groups[0].patterns ? (inverse(information(spec, ev)) ?? V) : V;
   cands.forEach((e, k) => {
     const Vx = matVec(Vexp, sc[k].cross);
     let red = 0;
@@ -755,7 +759,9 @@ function reliabilityOf(spec: Spec, sample: Sample, stdOf: (i: number, j: number)
     }
     const La = items.reduce((s, x) => s + Math.abs(x.std), 0);
     void L;
-    out.push({ factor: spec.names[l], items: items.map((x) => ({ name: spec.names[x.i], std: x.std })), alpha, cr: k > 1 && E > 0 ? La ** 2 / (La ** 2 + E) : null, ave: k > 1 ? items.reduce((s, x) => s + x.std ** 2, 0) / k : null });
+    const plus = items.filter((x) => x.std >= 0).length;
+    const reversed = items.filter((x) => (plus * 2 >= k ? x.std < 0 : x.std >= 0)).map((x) => spec.names[x.i]);
+    out.push({ factor: spec.names[l], reversed, items: items.map((x) => ({ name: spec.names[x.i], std: x.std })), alpha, cr: k > 1 && E > 0 ? La ** 2 / (La ** 2 + E) : null, ave: k > 1 ? items.reduce((s, x) => s + x.std ** 2, 0) / k : null });
   }
   void sample;
   return out;
@@ -809,6 +815,11 @@ function precheck(spec: Spec, sample: Sample) {
 }
 
 // ---------- The analysis ----------
+
+/** The value of a row filter, with its label from SPSS. */
+export function filterLabel(d: Project['data'], f: NonNullable<Options['filter']>): string {
+  return (d?.kind === 'raw' ? d.columns.find((c) => c.name === f.column)?.labels?.[String(f.value)] : undefined) ?? String(f.value);
+}
 
 export interface AnalyzeOptions {
   onProgress?: (done: number, of: number) => void;
@@ -923,6 +934,15 @@ export function analyze(p: Pick<Project, 'data' | 'options'>, m: Model, x: Analy
     note(pct > 5 ? 'warn' : 'info', 'dropped', `${sample.dropped} of ${sample.total} rows (${pct.toFixed(1)}%) were left out because of missing values. FIML would use them.`, `${sample.total} 行中有 ${sample.dropped} 行（${pct.toFixed(1)}%）因缺失值未使用。选择 FIML 可以利用它们。`);
   }
   if (f.df === 0) note('info', 'saturated', 'The model has 0 degrees of freedom: it reproduces the data exactly, so its fit cannot be tested. Interpret the paths, not the fit indices.', '模型自由度为 0：它完全复现数据，因此无法检验拟合。请解读路径系数，不要报告拟合指标。');
+  for (const x of reliability) {
+    if (x.reversed.length && x.items.length > 2) note('warn', 'reversed', `${x.reversed.join(', ')} ${x.reversed.length > 1 ? 'load' : 'loads'} on ${x.factor} against the other items: probably reverse-worded and not yet reversed. Reverse-score ${x.reversed.length > 1 ? 'them' : 'it'} (Data page) before you compute scale scores; α, CR and AVE here already assume that.`, `${x.reversed.join('、')} 在 ${x.factor} 上的载荷方向与其他题目相反：很可能是反向题，还没有反向计分。计算量表得分之前请先反向计分（“数据”页）；这里的 α、CR、AVE 已按反向后计算。`);
+    const weak = x.items.filter((i) => Math.abs(i.std) < 0.5);
+    if (weak.length && r.converged) note('info', 'weak', `Weak on ${x.factor}: ${weak.map((i) => `${i.name} (${i.std.toFixed(2)})`).join(', ')}. Items below .50 share little with the factor; check their wording, and drop one only for a reason you can defend.`, `${x.factor} 上载荷偏低：${weak.map((i) => `${i.name}（${i.std.toFixed(2)}）`).join('、')}。低于 .50 的题目与潜变量关系较弱；请检查题目表述，只有理由充分时才删除。`);
+  }
+  if (p.data?.kind === 'raw') {
+    const sus = suspectCodes(p.data, spec.names.slice(0, spec.p));
+    if (sus.length) note('warn', 'codes', `Possible missing-value codes treated as real answers: ${sus.map((s) => `${s.code} in ${s.columns.map((c) => `${c.name} (${c.count})`).join(', ')}`).join('; ')}. Set them as missing-value codes (Data page), or the results are wrong.`, `疑似缺失值代码被当成了真实回答：${sus.map((s) => `${s.columns.map((c) => `${c.name}（${c.count} 个）`).join('、')} 中的 ${s.code}`).join('；')}。请在“数据”页设为缺失值代码，否则结果是错的。`);
+  }
   const two = lat.filter((l) => spec.elements.filter((e) => e.mat === 'A' && e.j === l && e.op === '=~').length === 2);
   if (two.length) note('info', 'twoitems', `Only two indicators for ${two.map((l) => spec.names[l]).join(', ')}. Three or more make a factor more stable.`, `${two.map((l) => spec.names[l]).join('、')} 只有两个指标；三个以上的指标更稳定。`);
   if (sample.groups.every((g) => g.rows && !g.patterns) && o.estimator === 'ml') {
@@ -946,6 +966,7 @@ export function analyze(p: Pick<Project, 'data' | 'options'>, m: Model, x: Analy
     total: sample.total,
     dropped: sample.dropped,
     missingCells: sample.missingCells,
+    ...(o.filter ? { filter: `${o.filter.column} = ${filterLabel(p.data, o.filter)}` } : {}),
     converged: r.converged,
     iterations: r.iterations,
     notes,
