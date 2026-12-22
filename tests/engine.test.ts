@@ -154,3 +154,32 @@ test('covariance input gives the same results as the raw data', () => {
   near(r.fit.chisq, ref.cfa.fit.chisq, 1e-3, 'χ²');
   assert.throws(() => analyze({ data: { kind: 'cov', source: '', names, cov, n }, options: optionsSchema.parse({ estimator: 'fiml' }) }, parseSyntax(ref.cfa.syntax)), /raw data/);
 });
+
+test('same results as lavaan: paths between groups, and distances of unusual rows', async () => {
+  const { comparePaths } = await import('../core/groups.ts');
+  const { unusualRows } = await import('../core/sample.ts');
+  const g = ref.grouppaths;
+  const m = parseSyntax(g.syntax);
+  const v = comparePaths({ data: data(g.data), options: optionsSchema.parse({}) }, m, 'school');
+  near(v.base.chisq, g.chisq, 1e-3, 'χ², paths free');
+  assert.equal(v.base.df, g.df);
+  near(v.equal.fit.chisq, g.equal, 1e-3, 'χ², paths equal');
+  assert.equal(v.equal.fit.df, g['equal.df']);
+  assert.deepEqual(v.groups.map((x) => x.value), g.groups);
+  v.paths.forEach((p, i) => near(p.dChisq, g.one[i] - g.chisq, 1e-3, `Δχ² ${p.from} → ${p.to}`));
+  for (const e of g.est) {
+    const x = v.paths.find((p) => p.from === e.rhs && p.to === e.lhs)!.est[e.group - 1];
+    near(x.b, e.est, 2e-4, `${e.lhs} ~ ${e.rhs}`);
+    near(x.se, e.se, 2e-4, 'SE');
+    near(x.std, e.std, 2e-4, 'std');
+  }
+  // Labels do not tie the groups together
+  const lab = parseSyntax(g.syntax.replace('textual ~ visual', 'textual ~ a*visual').replace('visual + textual', 'visual + b*textual') + '\nind := a*b');
+  near(comparePaths({ data: data(g.data), options: optionsSchema.parse({}) }, lab, 'school').base.chisq, g.chisq, 1e-3, 'labelled model');
+  const names = Array.from({ length: 9 }, (_, i) => `x${i + 1}`);
+  const far = unusualRows(data(g.data), names, {}, 0.05);
+  far.forEach((x) => near(x.d2, ref.mahalanobis[x.row], 1e-6, `row ${x.row}`));
+  assert.ok(far.length > 5);
+  const less = analyze({ data: data(ref.cfa.data), options: optionsSchema.parse({ omit: [far[0].row, far[1].row] }) }, parseSyntax(ref.cfa.syntax));
+  assert.equal(less.n, 299);
+});

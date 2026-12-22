@@ -103,6 +103,8 @@ export const optionsSchema = z.object({
   ciLevel: z.number().min(0.5).max(0.999).default(0.95),
   /** Only rows where this column has this value (one group). */
   filter: z.object({ column: z.string(), value: z.union([z.string(), z.number()]) }).optional(),
+  /** Rows (from 0) left out by hand, for example impossible answers. */
+  omit: z.array(z.number().int().min(0)).max(1000).optional(),
   /** Column that defines groups for the invariance test. */
   group: z.string().optional(),
 });

@@ -112,6 +112,8 @@ export interface Result {
   n: number;
   total: number;
   dropped: number;
+  /** Rows left out by hand */
+  omitted?: number;
   missingCells: number;
   /** Rows used, when the analysis is limited to some of them: "gender = Female" */
   filter?: string;
@@ -999,6 +1001,7 @@ export function analyze(p: Pick<Project, 'data' | 'options'>, m: Model, x: Analy
     total: sample.total,
     dropped: sample.dropped,
     missingCells: sample.missingCells,
+    ...(o.omit?.length && p.data?.kind === 'raw' ? { omitted: o.omit.length } : {}),
     ...(o.filter ? { filter: `${o.filter.column} = ${filterLabel(p.data, o.filter)}` } : {}),
     converged: r.converged,
     iterations: r.iterations,

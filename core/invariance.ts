@@ -48,9 +48,8 @@ export function measurementPart(m: Model): Model {
   return { ...m, nodes: m.nodes.filter((n) => keep.has(n.id)), edges: [...loads, ...m.edges.filter((e) => e.kind === 'cov' && measured.has(e.from) && measured.has(e.to))], defined: [], autoCov: true };
 }
 
-export function invariance(p: Pick<Project, 'data' | 'options'>, m0: Model, group: string, only?: string[]): Invariance {
-  const m = measurementPart(m0);
-  if (!m.edges.some((e) => e.kind === 'load')) throw new UserError('Measurement invariance needs a model with factors.', '测量不变性检验需要含有潜变量的模型。');
+/** Checks shared by all group comparisons, and the data of every group. */
+export function groupSample(p: Pick<Project, 'data' | 'options'>, m: Model, group: string, only?: string[]) {
   const o = { ...p.options, estimator: p.options.estimator === 'fiml' ? ('fiml' as const) : ('ml' as const) };
   let data = p.data;
   if (data?.kind === 'cov') throw new UserError('Comparing groups needs raw data, not a covariance matrix.', '多组比较需要原始数据，不能用协方差矩阵。');
@@ -68,13 +67,19 @@ export function invariance(p: Pick<Project, 'data' | 'options'>, m0: Model, grou
   const base = compile(m, { scale: o.scale });
   const sample = makeSample(data, base.names.slice(0, base.p), o, group);
   if (sample.groups.length < 2) throw new UserError(`“${group}” has only one value among the rows used; at least two groups are needed.`, `在所用的行里，“${group}”只有一个取值，至少需要两组。`);
+  return { o, base, sample, labels: sample.groups.map((g) => g.label) };
+}
+
+export function invariance(p: Pick<Project, 'data' | 'options'>, m0: Model, group: string, only?: string[]): Invariance {
+  const m = measurementPart(m0);
+  if (!m.edges.some((e) => e.kind === 'load')) throw new UserError('Measurement invariance needs a model with factors.', '测量不变性检验需要含有潜变量的模型。');
+  const { o, base, sample, labels } = groupSample(p, m, group, only);
   const levels: [Level, ('loadings' | 'intercepts' | 'residuals')[]][] = [
     ['configural', []],
     ['metric', ['loadings']],
     ['scalar', ['loadings', 'intercepts']],
     ['strict', ['loadings', 'intercepts', 'residuals']],
   ];
-  const labels = sample.groups.map((g) => g.label);
   const steps: InvarianceStep[] = [];
   const latentMeans: Invariance['latentMeans'] = [];
   for (const [level, equal] of levels) {

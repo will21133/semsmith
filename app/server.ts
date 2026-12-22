@@ -226,7 +226,7 @@ export function makeServer(store: Store, port: number) {
         const p = store.read(m[1]);
         if (['docx', 'xlsx', 'report-txt'].includes(kind) && !b.result) throw new UserError('Run the model first.', '请先运行模型。');
         const png = b.png && typeof b.png === 'object' ? { data: b64(b.png.data, 'image'), w: Number(b.png.w) || 800, h: Number(b.png.h) || 600 } : undefined;
-        const r = makeExport(p, findModel(p, b.model ? String(b.model) : undefined), kind, { lang: lang(b), result: b.result, invariance: b.invariance, diagram: b.diagram, png });
+        const r = makeExport(p, findModel(p, b.model ? String(b.model) : undefined), kind, { lang: lang(b), result: b.result, invariance: b.invariance, paths: b.paths, diagram: b.diagram, png });
         return saveFile(r.fileName, r.data);
       },
     ],

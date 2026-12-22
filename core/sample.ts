@@ -1,6 +1,7 @@
 // From the project's data to what estimation needs: complete or incomplete rows, means and covariances per group.
 import { UserError, type Data, type Options, type RawData } from './model.ts';
-import { mat, type Mat } from './linalg.ts';
+import { mat, matVec, spdInverse, type Mat } from './linalg.ts';
+import { pchisqUpper } from './dist.ts';
 
 export interface GroupSample {
   label: string;
@@ -52,9 +53,10 @@ export function numericColumn(d: RawData, name: string): Float64Array {
   return out;
 }
 
-export function rowFilter(d: RawData, options: Pick<Options, 'filter'>): number[] {
+export function rowFilter(d: RawData, options: Pick<Options, 'filter' | 'omit'>): number[] {
   const n = d.columns[0]?.values.length ?? 0;
-  const all = Array.from({ length: n }, (_, i) => i);
+  const gone = new Set(options.omit ?? []);
+  const all = Array.from({ length: n }, (_, i) => i).filter((i) => !gone.has(i));
   if (!options.filter) return all;
   const c = d.columns.find((x) => x.name === options.filter!.column);
   if (!c) throw new UserError(`The filter uses a column that is not in the data: “${options.filter.column}”.`, `筛选条件用到的列不在数据里：“${options.filter.column}”。`);
@@ -223,4 +225,29 @@ export function makeSample(data: Data | null, names: string[], options: Options,
         throw new UserError(`“${names[j]}” has the same value in every row${g.label ? ` of group ${g.label}` : ''}, so it cannot be analysed.`, `“${names[j]}”在${g.label ? `组 ${g.label} 的` : ''}每一行都相同，无法分析。`);
   const total = parts.reduce((s, x) => s + x.rows.length, 0);
   return { names, p, n: groups.reduce((s, g) => s + g.n, 0), groups, dropped, total, missingCells: total ? missing / (total * p) : 0 };
+}
+
+/** Rows far from the rest when all variables of a model are taken together (squared Mahalanobis distance). */
+export function unusualRows(d: RawData, names: string[], options: Pick<Options, 'filter' | 'omit'>, alpha = 0.001): { row: number; d2: number; p: number }[] {
+  const p = names.length;
+  if (p < 2) return [];
+  const cols = names.map((v) => numericColumn(d, v));
+  const rows = rowFilter(d, options).filter((i) => cols.every((c) => !Number.isNaN(c[i])));
+  if (rows.length <= p + 1) return [];
+  const a = new Float64Array(rows.length * p);
+  rows.forEach((r, i) => cols.forEach((c, j) => (a[i * p + j] = c[r])));
+  const { mean, S } = moments(a, rows.length, p);
+  // Divisor N − 1, as SPSS and Amos use
+  for (let i = 0; i < p * p; i++) S.a[i] *= rows.length / (rows.length - 1);
+  const inv = spdInverse(S)?.inv;
+  if (!inv) return [];
+  return rows
+    .map((row, i) => {
+      const x = Float64Array.from({ length: p }, (_, j) => a[i * p + j] - mean[j]);
+      const w = matVec(inv, x);
+      const d2 = x.reduce((s, v, j) => s + v * w[j], 0);
+      return { row, d2, p: pchisqUpper(d2, p) };
+    })
+    .filter((x) => x.p < alpha)
+    .sort((x, y) => y.d2 - x.d2);
 }

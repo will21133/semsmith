@@ -49,7 +49,7 @@ const CFA = 'visual =~ x1 + x2 + x3\ntextual =~ x4 + x5 + x6\nspeed =~ x7 + x8 +
 
 test('tools are listed with descriptions', async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 17);
+  assert.equal(tools.length, 18);
   for (const t of tools) assert.ok((t.description ?? '').length > 30, t.name);
   assert.match(client.getInstructions() ?? '', /lavaan syntax/);
 });
@@ -195,4 +195,25 @@ test('round 1 of user tests: reversed items, filters that stay visible, codes, l
   r = await call('compare_models', { project: 'HS' });
   assert.equal(r.data.models.length, 2);
   assert.equal(r.data.not_estimated[0].model, 'bad');
+});
+
+test('groups: paths compared; unusual rows found and left out for a reason', async () => {
+  await call('create_project', { name: 'Paths' });
+  const csv = fileURLToPath(new URL('./fixtures/holzinger.csv', import.meta.url));
+  await call('import_data', { project: 'Paths', path: csv });
+  await call('set_model', { project: 'Paths', syntax: 'visual =~ x1 + x2 + x3\ntextual =~ x4 + x5 + x6\nspeed =~ x7 + x8 + x9\ntextual ~ a*visual\nspeed ~ visual + b*textual\nind := a*b' });
+  let r = await call('compare_paths', { project: 'Paths', group: 'school' });
+  assert.equal(r.data.paths.length, 3);
+  assert.equal(r.data.equal_loadings_hold, true);
+  assert.equal(r.data.all_paths_equal.delta_df, 3);
+  assert.match(r.data.reading, /no evidence that the paths differ/);
+  r = await call('compare_paths', { project: 'Paths', group: 'scool' });
+  assert.match(r.text, /Did you mean school/);
+  r = await call('describe_data', { project: 'Paths', variables: ['x1', 'x2', 'x3', 'x4'] });
+  assert.ok(r.data.unusual_rows === 'none with p < .001' || r.data.unusual_rows.rows[0].row > 0);
+  r = await call('fit_model', { project: 'Paths', leave_out_rows: [5, 9] });
+  assert.equal(r.data.rows_left_out_by_hand, 2);
+  assert.match((await call('report', { project: 'Paths' })).text, /2 unusual rows were left out \[give the reason\]/);
+  r = await call('fit_model', { project: 'Paths', leave_out_rows: [999] });
+  assert.match(r.text, /no row 999/);
 });

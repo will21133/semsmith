@@ -1739,3 +1739,7 @@ tr:hover .icon-btn.hover,
 .defined .btn.small { align-self: flex-start; }
 
 .toast .link { color: #ffd2ae; }
+
+.rows-view { max-height: 420px; overflow: auto; }
+.rows-view thead th { position: sticky; top: 0; background: var(--panel); }
+.table tr.left-out td { text-decoration: line-through; color: var(--faint); }

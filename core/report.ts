@@ -2,6 +2,7 @@
 import { APP_VERSION, indicatorIds, type Edge, type Model, type Options, type Project } from './model.ts';
 import type { Effect, Estimate, FitIndices, Result } from './results.ts';
 import { measurementPart, type Invariance } from './invariance.ts';
+import type { PathComparison } from './groups.ts';
 import { NAME, writeSyntax } from './syntax.ts';
 import { verdicts } from './verdict.ts';
 
@@ -60,8 +61,8 @@ export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Re
   if (!r.converged || r.notes.some((n) => n.code === 'unidentified')) return zh ? '这个模型没有得到可用的解（未收敛或不可识别），不能写进论文。请先修改模型。' : 'This model has no usable solution (it did not converge or is not identified), so there is nothing to report. Revise the model first.';
   out.push(
     zh
-      ? `使用 Semsmith ${APP_VERSION} 进行${kind}，采用${estimatorText(r, o, lang)}估计（N = ${r.n}${r.filter ? `，仅 ${r.filter}` : ''}${r.dropped ? `，另有 ${r.dropped} 行因缺失值未纳入` : ''}）。${fitSentence(r, lang)}`
-      : `We fitted a ${kind} in Semsmith ${APP_VERSION} using ${estimatorText(r, o, lang)} (N = ${r.n}${r.filter ? `; only rows with ${r.filter}` : ''}${r.dropped ? `; ${r.dropped} rows with missing values were excluded` : ''}). ${fitSentence(r, lang)}`,
+      ? `使用 Semsmith ${APP_VERSION} 进行${kind}，采用${estimatorText(r, o, lang)}估计（N = ${r.n}${r.filter ? `，仅 ${r.filter}` : ''}${r.dropped ? `，另有 ${r.dropped} 行因缺失值未纳入` : ''}${r.omitted ? `，剔除 ${r.omitted} 行异常数据【请注明原因】` : ''}）。${fitSentence(r, lang)}`
+      : `We fitted a ${kind} in Semsmith ${APP_VERSION} using ${estimatorText(r, o, lang)} (N = ${r.n}${r.filter ? `; only rows with ${r.filter}` : ''}${r.dropped ? `; ${r.dropped} rows with missing values were excluded` : ''}${r.omitted ? `; ${r.omitted} unusual ${r.omitted > 1 ? 'rows were' : 'row was'} left out [give the reason]` : ''}). ${fitSentence(r, lang)}`,
   );
   const v = verdicts(r.fit).filter((x) => x.key !== 'chisqDf');
   if (v.length) {
@@ -227,6 +228,42 @@ export function invarianceText(v: Invariance, lang: Lang): string {
   if (v.pathsIgnored) out.push(zh ? '（检验只使用模型的测量部分，忽略潜变量之间的路径。）' : '(Only the measurement part of the model was used; paths between factors were ignored.)');
   return out.join(zh ? '' : ' ');
 }
+/** “gender 1” says more than “1” */
+const groupName = (group: string, value: string) => (/^-?[\d.]+$/.test(value) ? `${group} ${value}` : value);
+
+/** Paths between groups, in words. */
+export function pathsText(v: PathComparison, lang: Lang): string {
+  const zh = lang === 'zh';
+  const out: string[] = [];
+  const k = v.paths.filter((x) => x.p !== null && x.p < 0.05);
+  const eq = (d: { dChisq: number; dDf: number; p: number | null }) => `Δχ²(${d.dDf}) = ${num(d.dChisq, 2)}${zh ? '，' : ', '}${pEq(d.p)}`;
+  const sig = v.equal.p !== null && v.equal.p < 0.05;
+  out.push(
+    zh
+      ? `把所有路径设为各组相等后，拟合${sig ? '显著变差' : '没有显著变差'}（${eq(v.equal)}），${sig ? '说明至少有一条路径在组间不同。' : '没有证据表明路径在组间不同。'}`
+      : `Holding all paths equal across the groups ${sig ? 'made the fit significantly worse' : 'did not make the fit significantly worse'}, ${eq(v.equal)}: ${sig ? 'at least one path differs.' : 'there is no evidence that the paths differ.'}`,
+  );
+  const show = (x: PathComparison['paths'][number]) => `${x.from} → ${x.to}${zh ? '（' : ' ('}${v.groups.map((g, i) => `${groupName(v.group, g.value)} β = ${num1(x.est[i].std)}`).join(zh ? '，' : ', ')}${zh ? '；' : '; '}${eq(x)}${zh ? '）' : ')'}`;
+  if (k.length) out.push(zh ? `${sig ? '不同的路径有：' : '单独检验时差异显著的路径有：'}${k.map(show).join('；')}。${sig ? '' : '由于总体检验不显著，这些差异应谨慎看待。'}` : `${sig ? 'Paths that differed:' : 'Tested one at a time, these paths differed:'} ${k.map(show).join('; ')}.${sig ? '' : ' As the overall test is not significant, treat them with caution.'}`);
+  else if (sig) out.push(zh ? '但逐条检验时没有单独显著的路径。' : 'Tested one at a time, however, no single path differed significantly.');
+  if (v.metric && !v.metric.holds) out.push(zh ? `注意：载荷相等的假设不成立（ΔCFI = ${num1(v.metric.dCfi, 3)}，ΔRMSEA = ${num1(v.metric.dRmsea, 3)}），各组潜变量的含义可能不同，路径不宜直接比较。` : `Note: equal loadings did not hold (ΔCFI = ${num1(v.metric.dCfi, 3)}, ΔRMSEA = ${num1(v.metric.dRmsea, 3)}); the factors may mean different things in the groups, so their paths should not be compared as they are.`);
+  if (v.paths.length > 3) out.push(zh ? '（逐条检验次数较多时会增加偶然显著的可能。）' : '(With many tests, one may be significant by chance.)');
+  return out.join(zh ? '' : ' ');
+}
+export function pathsTable(v: PathComparison, lang: Lang): Table {
+  const zh = lang === 'zh';
+  const star = (p: number | null) => (p === null ? '' : p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : '');
+  return {
+    title: zh ? `各组的路径（分组变量：${v.group}）` : `Paths by ${v.group}`,
+    sheet: zh ? '多组路径' : 'Paths by group',
+    rows: [
+      [zh ? '路径' : 'Path', ...v.groups.flatMap((g) => [`${groupName(v.group, g.value)}: β`, 'B (SE)']), 'Δχ²', 'Δdf', 'p', zh ? '不同' : 'Differs'],
+      ...v.paths.map((x) => [`${x.from} → ${x.to}`, ...x.est.flatMap((e) => [num1(e.std) + star(e.p), `${num(e.b)} (${num(e.se)})`]), num(x.dChisq, 2), String(x.dDf), pText(x.p), x.p !== null && x.p < 0.05 ? (zh ? '是' : 'yes') : zh ? '否' : 'no']),
+      [zh ? '所有路径' : 'All paths together', ...v.groups.flatMap(() => ['', '']), num(v.equal.dChisq, 2), String(v.equal.dDf), pText(v.equal.p), v.equal.p !== null && v.equal.p < 0.05 ? (zh ? '是' : 'yes') : zh ? '否' : 'no'],
+    ],
+    note: `${v.groups.map((g) => `${groupName(v.group, g.value)}: n = ${g.n}`).join('; ')}. ${zh ? `${v.metric ? '载荷设为各组相等。' : ''}Δχ²：把该路径设为各组相等后 χ² 增加多少。* p < .05，** p < .01，*** p < .001。` : `${v.metric ? 'Loadings are held equal. ' : ''}Δχ²: how much χ² rises when the path is held equal across the groups. * p < .05, ** p < .01, *** p < .001.`}`,
+  };
+}
 export function meansTable(v: Invariance, lang: Lang): Table | null {
   if (v.steps.slice(1, 3).some((s) => !s.holds) || !v.latentMeans.length) return null;
   const zh = lang === 'zh';
@@ -287,6 +324,7 @@ export function rScript(p: Project, given: Model): string {
     if (p.data?.missingCodes.length) lines.push(`data[] <- lapply(data, function(x) if (is.numeric(x)) replace(x, x %in% c(${p.data.missingCodes.join(', ')}), NA) else x)`);
     // Columns made in Semsmith (reverse-scored items)
     for (const c of p.data?.columns ?? []) if (c.reverse) lines.push(`data[[${q(c.name)}]] <- ${c.reverse.low + c.reverse.high} - data[[${q(c.reverse.of)}]]`);
+    if (o.omit?.length) lines.push(`data <- data[-c(${o.omit.map((i) => i + 1).join(', ')}), ]   # rows left out by hand`);
     if (o.filter) lines.push(`data <- data[which(data[[${q(o.filter.column)}]] == ${typeof o.filter.value === 'number' || /^-?\d+(\.\d+)?$/.test(String(o.filter.value)) ? o.filter.value : q(String(o.filter.value))}), ]`);
   }
   if (raw) for (const x of renamed) lines.push(`names(data)[names(data) == ${q(x)}] <- ${q(safe.get(x)!)}`);
@@ -335,6 +373,12 @@ export function rScript(p: Project, given: Model): string {
   if (o.group && raw && m0.edges.some((e) => e.kind === 'load')) {
     const cfa = writeSyntax(measurementPart(m0), 'marker').split('\n').map((l) => '  ' + l);
     lines.push('', `# Measurement invariance across ${o.group}`, "cfa.model <- '", ...cfa, "'", `inv <- function(equal) cfa(cfa.model, data = data, auto.fix.first = FALSE, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, 'steps <- list(configural = inv(""), metric = inv("loadings"), scalar = inv(c("loadings", "intercepts")), strict = inv(c("loadings", "intercepts", "residuals")))', 'sapply(steps, fitMeasures, c("chisq", "df", "cfi", "rmsea", "srmr", "bic"))');
+  }
+  if (o.group && raw && m0.edges.some((e) => e.kind === 'reg')) {
+    // Without labels: in lavaan a label would tie the groups together
+    const plain = writeSyntax({ ...m0, defined: [], edges: m0.edges.map(({ label: _l, ...e }) => e) }, 'marker').split('\n').map((l) => '  ' + l);
+    const eq = m0.edges.some((e) => e.kind === 'load');
+    lines.push('', `# Do the paths differ across ${o.group}?`, "paths.model <- '", ...plain, "'", `byg <- function(equal) lavaan(paths.model, data = data, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE, int.ov.free = TRUE, auto.var = TRUE, fixed.x = FALSE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, `free <- byg(${eq ? '"loadings"' : '""'})`, `same <- byg(c(${eq ? '"loadings", ' : ''}"regressions"))`, 'lavTestLRT(free, same)', 'standardizedSolution(free)[standardizedSolution(free)$op == "~", ]');
   }
   lines.push('', '# modindices(fit, sort. = TRUE, maximum.number = 15)', '');
   return lines.join('\n');

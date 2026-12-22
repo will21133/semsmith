@@ -21,9 +21,10 @@ It is made for students and researchers in psychology, education, management, ma
 - **Bootstrap** intervals for every estimate and for direct, indirect and total effects.
 - **Fit**: χ², CFI, TLI, RMSEA with 90% CI and *p* of close fit, SRMR, GFI, NFI, AIC, BIC, with the usual cut-offs marked as what they are: conventions.
 - **Scale quality**: Cronbach's α, composite reliability (CR), AVE, Fornell–Larcker, HTMT.
+- **Groups**: do the paths differ between, say, men and women? Every path is compared, as well as all of them together.
 - **Measurement invariance** across groups (configural, metric, scalar, strict) with ΔCFI and ΔRMSEA, and factor mean differences.
 - **Model comparison** with χ² difference tests for nested models; modification indices; residual correlations.
-- **Honest warnings** in plain language: not identified, not converged, negative variances, factors that cannot be told apart, small samples, rows lost to missing values, non-normal data.
+- **Honest warnings** in plain language: not identified, not converged, negative variances, factors that cannot be told apart, small samples, rows lost to missing values, missing-value codes left in the data, reversed items, unusual rows (Mahalanobis distance), non-normal data.
 - **Data**: Excel, CSV and **SPSS .sav** files, or a covariance or correlation matrix from a paper.
 - **For your paper**: Word file with text, three-line tables and the diagram; Excel tables; diagram as PNG or SVG; an R script that reproduces the analysis in lavaan.
 
@@ -75,7 +76,7 @@ Then ask, for example:
 | `fit_model` | Estimates, fit indices and warnings (ML, robust ML, FIML, bootstrap) |
 | `effects` | Direct, indirect, specific and total effects with intervals |
 | `modification_indices`, `reliability` | Where the model misfits; α, CR, AVE, HTMT |
-| `compare_models`, `test_invariance` | χ² differences, AIC, BIC; invariance across groups |
+| `compare_models`, `test_invariance`, `compare_paths` | χ² differences, AIC, BIC; invariance across groups; do paths differ between groups |
 | `report`, `export` | Journal-style text and tables; Word, Excel, R, SVG |
 
 The assistant receives variable names, summary statistics and results, never the rows of your data.

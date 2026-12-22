@@ -1,10 +1,12 @@
 // The project: variables on the left, model tabs, the diagram and its results.
+import { Boundary } from './Boundary.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Undo2, Redo2, Download, Plus, Search, Languages, Home as HomeIcon, Sparkles, Network, Table2, GitCompareArrows, Users, Database, Code2, X, FileUp, Circle } from 'lucide-react';
 import { emptyModel, newId, type Change, type Data, type Model, type Options, type Project } from '../../core/model.ts';
 import { suspectCodes } from '../../core/sample.ts';
 import { DEFAULT_DIAGRAM, diagramSvg, type DiagramOptions } from '../../core/diagram.ts';
 import type { Invariance } from '../../core/invariance.ts';
+import type { PathComparison } from '../../core/groups.ts';
 import { api, fileBase64 } from './api.ts';
 import { errText, getLang, L, setLang, t, useLang } from './i18n.ts';
 import { Confirm, Menu, Modal, toast } from './ui.tsx';
@@ -12,7 +14,7 @@ import { useProject, useProjectState, type ProjectState } from './state.ts';
 import { AIDialog, Logo, savedToast } from './dialogs.tsx';
 import { Canvas, type Tool } from './Canvas.tsx';
 import { Inspector } from './Inspector.tsx';
-import { useFit, type Fitted } from './analysis.ts';
+import { modelKey, useFit, type Fitted } from './analysis.ts';
 import { ComparePage, DataPage, GroupsPage, ResultsPage, SyntaxPage } from './Pages.tsx';
 import { MatrixDialog, type PendingMatrix } from './MatrixDialog.tsx';
 import * as E from './edit.ts';
@@ -81,10 +83,13 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
   const [diagram, setDiagramState] = useState<DiagramOptions>(savedDiagram);
   const [dialogNode, dialog] = useState<ReactNode>(null);
   const [fitKey, setFitKey] = useState(0);
-  const [inv, setInv] = useState<{ key: string; v: Invariance } | null>(null);
+  const [inv, setInv] = useState<{ key: string; data: unknown; v?: Invariance; paths?: PathComparison } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const m = p.models.find((x) => x.id === mid) ?? p.models[0];
   const fit = useFit(p, m);
+  // Group comparisons belong to one state of the model, the data and the options
+  const groupKey = m ? `${modelKey(m)}|${JSON.stringify(p.options)}` : '';
+  const byGroup = inv && inv.key === groupKey && inv.data === p.data ? inv : null;
 
   useEffect(() => {
     s.onExternal = () => toast(L('Updated by an AI assistant or another window', '已由 AI 助手或另一个窗口更新'));
@@ -124,18 +129,20 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
         if (kind === 'png') return savedToast(await api.saveImage({ fileName: `${p.name} ${m.name}`, png: (await toPng(svg)).data }));
         if (['docx', 'xlsx', 'report-txt'].includes(kind) && (!fit.result || fit.running)) return toast(fit.running ? L('Wait for the calculation to finish.', '请等计算完成。') : L('There are no results to export yet.', '还没有可导出的结果。'), 'error');
         const png = kind === 'docx' && m.nodes.length ? await toPng(svg) : undefined;
-        savedToast(await api.export(s.id, { kind, lang: getLang(), model: m.id, result: fit.result ?? undefined, invariance: inv?.key === m.id ? inv.v : undefined, diagram, png }));
+        savedToast(await api.export(s.id, { kind, lang: getLang(), model: m.id, result: fit.result ?? undefined, invariance: byGroup?.v, paths: byGroup?.paths, diagram, png }));
       } catch (e) {
         toast(errText(e), 'error');
       }
     },
-    [s.id, m, fit, diagram, p.name, inv],
+    [s.id, m, fit, diagram, p.name, byGroup],
   );
 
   const setData = (data: Data) => {
     // A project that has no name of its own yet takes that of the file
     const own = /^(New project|新项目|新建项目)( \(?\d+\)?)?$/.test(p.name) ? { name: data.source.replace(/\.[^.]+$/, '').slice(0, 200) || p.name } : {};
-    apply({ set: { data, ...own } }, L('Import data', '导入数据'));
+    // Row numbers of the old file mean nothing in the new one
+    const { omit: _o, ...options } = p.options;
+    apply({ set: { data, options, ...own } }, L('Import data', '导入数据'));
     const sus = data.kind === 'raw' ? suspectCodes(data, data.columns.map((c) => c.name)) : [];
     if (sus.length) {
       setView('data');
@@ -282,6 +289,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           </nav>
           {(view === 'diagram' || view === 'results' || view === 'groups' || view === 'syntax') && <ModelBar p={p} m={m} apply={apply} pick={(id) => (setMid(id), select(new Set()))} dialog={dialog} />}
           <div className="view">
+            <Boundary key={`${view}${m?.id}`}>
             {view === 'diagram' && m && (
               <div className="diagram-view">
                 <div className="canvas-wrap">
@@ -317,9 +325,10 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
             )}
             {view === 'results' && m && <ResultsPage ctx={ctx} />}
             {view === 'compare' && <ComparePage ctx={ctx} />}
-            {view === 'groups' && m && <GroupsPage key={m.id} ctx={ctx} value={inv?.key === m.id ? inv.v : null} onResult={(v) => setInv({ key: m.id, v })} />}
+            {view === 'groups' && m && <GroupsPage key={m.id} ctx={ctx} value={byGroup?.v ?? null} paths={byGroup?.paths ?? null} onResult={(x) => setInv({ ...(byGroup ?? {}), ...x, key: groupKey, data: p.data })} />}
             {view === 'data' && <DataPage ctx={ctx} />}
             {view === 'syntax' && m && <SyntaxPage key={m.id} ctx={ctx} />}
+            </Boundary>
             {!m && view !== 'data' && view !== 'compare' && (
               <div className="empty-view">
                 <button type="button" className="btn primary" onClick={() => apply({ upsert: [emptyModel(L('Model 1', '模型 1'))] }, L('New model', '新建模型'))}>

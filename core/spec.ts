@@ -46,6 +46,8 @@ export interface CompileOptions {
   groups?: string[];
   /** Parameters held equal across groups. */
   equal?: ('loadings' | 'intercepts' | 'residuals')[];
+  /** Structural paths held equal across groups: all, or these edges */
+  equalPaths?: true | string[];
   /** Items whose loading or intercept may still differ between groups (partial invariance) */
   exempt?: { loadings?: string[]; intercepts?: string[] };
 }
@@ -122,7 +124,7 @@ export function compile(m: Model, o: CompileOptions = {}): Spec {
     const add = (mt: Element['mat'], i: number, j: number, op: Op, lhs: string, rhs: string, x: { fixed?: number; label?: string; edge?: string; auto?: boolean; eq?: boolean }) => {
       const base = `${lhs} ${op}${op === '~1' ? '' : ' '}${rhs}`;
       const el: Element = { mat: mt, i, j, group: g, par: -1, value: x.fixed ?? 0, op, lhs, rhs, edge: x.edge ?? '', ...(x.label ? { label: x.label } : {}), ...(x.auto ? { auto: true } : {}) };
-      if (x.fixed === undefined) el.par = x.label ? param(`L:${x.label}`, x.label, x.label) : x.eq ? param(`E:${mt}${i},${j}`, base) : param(`P:${mt}${i},${j},${g}`, base + suffix);
+      if (x.fixed === undefined) el.par = x.label ? param(`L:${x.label}${o.equalPaths && !x.eq ? `,${g}` : ''}`, x.label, x.label) : x.eq ? param(`E:${mt}${i},${j}`, base) : param(`P:${mt}${i},${j},${g}`, base + suffix);
       elements.push(el);
     };
     for (const e of directed) {
@@ -130,7 +132,7 @@ export function compile(m: Model, o: CompileOptions = {}): Spec {
       const b = idx.get(e.to)!;
       const isLoad = e.kind === 'load' && nodes[a].kind === 'latent';
       const fixed = e.fixed ?? (marker.has(e.id) ? 1 : undefined);
-      add('A', b, a, isLoad ? '=~' : '~', isLoad ? names[a] : names[b], isLoad ? names[b] : names[a], { fixed, label: fixed === undefined ? e.label : undefined, edge: e.id, eq: isLoad && equal.has('loadings') && !o.exempt?.loadings?.includes(names[b]) });
+      add('A', b, a, isLoad ? '=~' : '~', isLoad ? names[a] : names[b], isLoad ? names[b] : names[a], { fixed, label: fixed === undefined ? e.label : undefined, edge: e.id, eq: isLoad ? equal.has('loadings') && !o.exempt?.loadings?.includes(names[b]) : o.equalPaths === true || !!o.equalPaths?.includes(e.id) });
     }
     nodes.forEach((n, i) => {
       const fixed = n.varFixed ?? (unitVar.has(n.id) && !(g > 0 && equal.has('loadings')) ? 1 : undefined);

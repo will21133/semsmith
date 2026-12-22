@@ -48,6 +48,16 @@ out$democracy <- pack(sem(pdm, pd), pdm, "democracy", TRUE)
 pdf <- sub("ind60 + dem60", "ind60 + 0.5*dem60", pdm, fixed = TRUE)
 out$fixedpath <- pack(sem(pdf, pd), pdf, "democracy")
 
+# Structural paths by group: loadings equal, then the regressions too, then one at a time
+gm <- paste0(hsm, "\ntextual ~ visual\nspeed ~ visual + textual")
+gf <- function(s, eq) sem(s, hs, group = "school", group.equal = eq, meanstructure = TRUE)
+g0 <- gf(gm, "loadings"); g1 <- gf(gm, c("loadings", "regressions"))
+one <- sapply(c("textual ~ c(e,e)*visual\nspeed ~ visual + textual", "textual ~ visual\nspeed ~ c(e,e)*visual + textual", "textual ~ visual\nspeed ~ visual + c(e,e)*textual"), function(x) fitMeasures(gf(paste0(hsm, "\n", x), "loadings"), "chisq"))
+gp <- standardizedSolution(g0); gu <- parameterEstimates(g0); k <- gu$op == "~"
+out$grouppaths <- list(syntax = gm, data = "holzinger", groups = lavInspect(g0, "group.label"), chisq = fitMeasures(g0, "chisq")[[1]], df = fitMeasures(g0, "df")[[1]], equal = fitMeasures(g1, "chisq")[[1]], equal.df = fitMeasures(g1, "df")[[1]], one = unname(one), est = data.frame(lhs = gu$lhs[k], rhs = gu$rhs[k], group = gu$group[k], est = gu$est[k], se = gu$se[k], std = gp$est.std[gp$op == "~"]))
+v <- paste0("x", 1:9)
+out$mahalanobis <- unname(mahalanobis(hs[, v], colMeans(hs[, v]), cov(hs[, v])))
+
 # Incomplete data
 miss <- hs
 set.seed(11)

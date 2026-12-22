@@ -1,10 +1,11 @@
 // Files for the researcher: tables in Word and Excel, report text, lavaan syntax, an R script and the diagram.
 import { APP_VERSION, FILE_EXT, type Model, type Project } from '../core/model.ts';
 import type { Result } from '../core/results.ts';
-import { reportText, tables, rScript, invarianceTable, invarianceText, meansTable, type Table } from '../core/report.ts';
+import { reportText, tables, rScript, invarianceTable, invarianceText, pathsTable, pathsText, meansTable, type Table } from '../core/report.ts';
 import { writeSyntax } from '../core/syntax.ts';
 import { diagramSvg, DEFAULT_DIAGRAM, type DiagramOptions } from '../core/diagram.ts';
 import type { Invariance } from '../core/invariance.ts';
+import type { PathComparison } from '../core/groups.ts';
 import { escapeXml } from '../core/xml.ts';
 import { zip } from './zip.ts';
 
@@ -195,6 +196,7 @@ export interface ExportInput {
   /** Needed for docx, xlsx, report-txt; optional for svg */
   result?: Result;
   invariance?: Invariance;
+  paths?: PathComparison;
   diagram?: DiagramOptions;
   /** The diagram as PNG for the Word file */
   png?: { data: Buffer; w: number; h: number };
@@ -215,7 +217,7 @@ const cell = (s: string): CellValue => {
 export function makeExport(p: Project, m: Model, kind: ExportKind, o: ExportInput): { fileName: string; data: Buffer | string } {
   const { lang } = o;
   const base = p.models.length > 1 ? `${p.name} ${m.name}` : p.name;
-  const all: (Table & { before?: string })[] = o.result ? [...tables(o.result, lang), ...(o.invariance ? [{ ...invarianceTable(o.invariance, lang), before: invarianceText(o.invariance, lang) }, ...(meansTable(o.invariance, lang) ? [meansTable(o.invariance, lang)!] : [])] : [])] : [];
+  const all: (Table & { before?: string })[] = o.result ? [...tables(o.result, lang), ...(o.invariance ? [{ ...invarianceTable(o.invariance, lang), before: invarianceText(o.invariance, lang) }, ...(meansTable(o.invariance, lang) ? [meansTable(o.invariance, lang)!] : [])] : []), ...(o.paths ? [{ ...pathsTable(o.paths, lang), before: pathsText(o.paths, lang) }] : [])] : [];
   const stamp = L(lang, `Semsmith ${APP_VERSION}, ${today()}`, `Semsmith ${APP_VERSION}，${today()}`);
   switch (kind) {
     case 'docx': {

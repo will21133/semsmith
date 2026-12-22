@@ -1,12 +1,13 @@
 // Results, model comparison, groups, data and syntax.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Copy, Download, OctagonAlert } from 'lucide-react';
-import type { Model, Options } from '../../core/model.ts';
+import type { Model, Options, RawData } from '../../core/model.ts';
 import { describe, mardia, type Describe, type Result } from '../../core/results.ts';
-import { invarianceTable, invarianceText, meansTable, num, num1, pText, reportText, rScript, tables, type Table } from '../../core/report.ts';
+import { invarianceTable, invarianceText, meansTable, pathsTable, pathsText, num, num1, pText, reportText, rScript, tables, type Table } from '../../core/report.ts';
 import { chisqDifference, type Invariance } from '../../core/invariance.ts';
+import type { PathComparison } from '../../core/groups.ts';
 import { nesting } from '../../core/compare.ts';
-import { makeSample, numericColumn, reverseColumn, rowFilter, suspectCodes } from '../../core/sample.ts';
+import { makeSample, numericColumn, reverseColumn, rowFilter, suspectCodes, unusualRows } from '../../core/sample.ts';
 import { parseSyntax, writeSyntax } from '../../core/syntax.ts';
 import { errText, getLang, L, t } from './i18n.ts';
 import { Check, Modal, NumberInput, Segmented, Select, TextInput, toast } from './ui.tsx';
@@ -268,10 +269,10 @@ export function ComparePage({ ctx }: { ctx: Ctx }) {
 
 // ---------- Groups ----------
 
-export function GroupsPage({ ctx, value, onResult }: { ctx: Ctx; value: Invariance | null; onResult: (v: Invariance) => void }) {
+export function GroupsPage({ ctx, value, paths, onResult }: { ctx: Ctx; value: Invariance | null; paths: PathComparison | null; onResult: (x: { v?: Invariance; paths?: PathComparison }) => void }) {
   const { p, m, setOptions } = ctx;
   const engine = useRef<Engine | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'' | 'inv' | 'paths'>('');
   const [err, setErr] = useState('');
   useEffect(() => () => engine.current?.stop(), []);
   const cols = useMemo(() => {
@@ -281,37 +282,42 @@ export function GroupsPage({ ctx, value, onResult }: { ctx: Ctx; value: Invarian
       .filter((c) => c.n >= 2 && c.n <= 10 && !c.used);
   }, [p.data, m]);
   const g = cols.some((c) => c.name === p.options.group) ? p.options.group! : '';
-  const run = async (group: string) => {
+  const run = async (group: string, what: 'inv' | 'paths') => {
     if (!group || !m) return;
-    setBusy(true);
+    setBusy(what);
     setErr('');
     try {
-      onResult(await (engine.current ??= new Engine()).invariance(p.data, m, p.options, group));
+      const e = (engine.current ??= new Engine());
+      onResult(what === 'inv' ? { v: await e.invariance(p.data, m, p.options, group) } : { paths: await e.paths(p.data, m, p.options, group) });
     } catch (e) {
       setErr(errText(e));
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
   if (p.data?.kind !== 'raw') return <Empty text={L('Comparing groups needs raw data.', '多组比较需要原始数据。')} />;
   const measured = m!.edges.some((e) => e.kind === 'load');
+  const hasPaths = m!.edges.some((e) => e.kind === 'reg' && e.fixed === undefined);
   const lang = getLang();
   return (
     <div className="page">
       <div className="page-head">
-        <h2>{L('Measurement invariance', '测量不变性')}</h2>
+        <h2>{L('Compare groups', '多组比较')}</h2>
       </div>
-      <p className="muted small">{L('Do the items measure the same thing in every group? Four models are fitted, each stricter than the last. Use a measurement model (CFA). Compare factor means between groups only if scalar invariance holds.', '各组的题目测的是同一个东西吗？依次拟合四个越来越严格的模型。请使用测量模型（CFA）。只有强不变性（截距相等）成立时，才能比较各组的潜变量均值。')}</p>
+      <p className="muted small">{L('Measurement invariance: do the items measure the same thing in every group? Four models are fitted, each stricter than the last. Compare factor means between groups only if scalar invariance holds.', '各组的题目测的是同一个东西吗？依次拟合四个越来越严格的模型。请使用测量模型（CFA）。只有强不变性（截距相等）成立时，才能比较各组的潜变量均值。')}</p>
       <div className="query-bar">
         <label className="inline-field">
           {L('Groups', '分组变量')}
           <Select value={g} options={[{ value: '', label: L('Choose…', '请选择……') }, ...cols.map((c) => ({ value: c.name, label: `${c.name} (${c.n})` }))]} onChange={(v) => setOptions({ group: v || undefined })} />
         </label>
-        <button type="button" className="btn small primary" disabled={!g || busy || !measured} onClick={() => run(g)}>
-          {busy ? L('Calculating…', '计算中……') : L('Test invariance', '检验不变性')}
+        <button type="button" className="btn small primary" disabled={!g || !!busy || !measured} onClick={() => run(g, 'inv')}>
+          {busy === 'inv' ? L('Calculating…', '计算中……') : L('Test invariance', '检验不变性')}
+        </button>
+        <button type="button" className="btn small primary" disabled={!g || !!busy || !hasPaths} title={hasPaths ? '' : L('This model has no paths between variables yet', '这个模型还没有变量之间的路径')} onClick={() => run(g, 'paths')}>
+          {busy === 'paths' ? L('Calculating…', '计算中……') : L('Compare the paths', '比较路径')}
         </button>
       </div>
-      {!measured && <p className="error">{L('This model has no factors.', '这个模型没有潜变量。')}</p>}
+      {!measured && <p className="muted small">{L('This model has no factors, so only its paths can be compared.', '这个模型没有潜变量，只能比较路径。')}</p>}
       {err && <p className="error">{err}</p>}
       {value && value.group === g && (
         <>
@@ -327,6 +333,20 @@ export function GroupsPage({ ctx, value, onResult }: { ctx: Ctx; value: Invarian
           <TableView x={invarianceTable(value, lang)} mark={(_, c) => (c === L('no', '否') ? 'low' : '')} />
           {value.dropped > 0 && <p className="muted small">{L(`${value.dropped} rows with missing values were left out.`, `有 ${value.dropped} 行因缺失值未纳入。`)}</p>}
           {meansTable(value, lang) && <TableView x={meansTable(value, lang)!} />}
+        </>
+      )}
+      {paths && paths.group === g && (
+        <>
+          <section className="report-text">
+            <header>
+              <h3>{L('Do the paths differ?', '各组的路径是否不同？')}</h3>
+              <button type="button" className="icon-btn" title={t('copy')} aria-label={t('copy')} onClick={() => copyText(pathsText(paths, lang))}>
+                <Copy size={13} />
+              </button>
+            </header>
+            <p>{pathsText(paths, lang)}</p>
+          </section>
+          <TableView x={pathsTable(paths, lang)} mark={(_, c) => (c === L('yes', '是') ? 'low' : '')} />
         </>
       )}
     </div>
@@ -473,6 +493,8 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
             {normal && L(`Multivariate normality of the variables in “${m!.name}”: Mardia's kurtosis ${num(normal.kurtosis, 2)}, critical ratio ${num(normal.cr, 2)}. ${normal.cr > 5 ? 'Clearly non-normal: use robust ML or bootstrap.' : 'No strong departure.'} `, `“${m!.name}”中变量的多元正态性：Mardia 峰度 ${num(normal.kurtosis, 2)}，临界比 ${num(normal.cr, 2)}。${normal.cr > 5 ? '明显非正态：请用稳健 ML 或自助法。' : '没有明显偏离。'}`)}
             {L('Red: |skewness| > 2 or |kurtosis| > 7, often taken as a problem for ML.', '红色：|偏度| > 2 或 |峰度| > 7，通常认为会影响 ML。')}
           </p>
+          <Unusual ctx={ctx} />
+          <Rows ctx={ctx} />
         </>
       )}
       {d.kind === 'cov' && (
@@ -504,6 +526,130 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
         </div>
       )}
     </div>
+  );
+}
+
+const PAGE = 50;
+/** The data themselves, to look something up. */
+function Rows({ ctx }: { ctx: Ctx }) {
+  const { p } = ctx;
+  const [at, setAt] = useState<number | null>(null);
+  const d = p.data;
+  if (d?.kind !== 'raw') return null;
+  const n = d.columns[0]?.values.length ?? 0;
+  const omit = new Set(p.options.omit ?? []);
+  const miss = new Set<unknown>(d.missingCodes);
+  return (
+    <section className="result-table">
+      <header>
+        <h3>{L('Rows', '数据行')}</h3>
+        <button type="button" className="link small" onClick={() => setAt(at === null ? 0 : null)}>
+          {at === null ? L('Show', '显示') : L('Hide', '隐藏')}
+        </button>
+        {at !== null && n > PAGE && (
+          <span className="small">
+            <button type="button" className="btn small" disabled={at === 0} onClick={() => setAt(at - PAGE)}>
+              ‹
+            </button>{' '}
+            {at + 1}–{Math.min(n, at + PAGE)} / {n}{' '}
+            <button type="button" className="btn small" disabled={at + PAGE >= n} onClick={() => setAt(at + PAGE)}>
+              ›
+            </button>
+          </span>
+        )}
+      </header>
+      {at !== null && (
+        <div className="table-wrap rows-view">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{L('Row', '行')}</th>
+                {d.columns.map((c) => (
+                  <th key={c.name} className="num">
+                    {c.name}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: Math.min(PAGE, n - at) }, (_, k) => at + k).map((i) => (
+                <tr key={i} className={omit.has(i) ? 'left-out' : ''}>
+                  <th>{i + 1}</th>
+                  {d.columns.map((c) => (
+                    <td key={c.name} className={`num${miss.has(c.values[i]) ? ' muted' : ''}`} title={c.labels?.[String(c.values[i])]}>
+                      {c.values[i] === null ? '' : String(c.values[i])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Rows far from all others: look at them before trusting a model, and leave one out only for a reason. */
+function Unusual({ ctx }: { ctx: Ctx }) {
+  const { p, m, setOptions } = ctx;
+  const omit = p.options.omit ?? [];
+  const names = m?.nodes.filter((n) => n.kind === 'observed').map((n) => n.name) ?? [];
+  const list = useMemo(() => {
+    try {
+      return p.data?.kind === 'raw' ? unusualRows(p.data, names, p.options) : [];
+    } catch {
+      return [];
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.data, p.options, names.join('|')]);
+  if (!list.length && !omit.length) return null;
+  const set = (rows: number[]) => setOptions({ omit: rows.length ? [...rows].sort((a, b) => a - b) : undefined });
+  return (
+    <section className="result-table">
+      <header>
+        <h3>{L(`Unusual rows in “${m?.name ?? ''}”`, `“${m?.name ?? ''}”中的异常行`)}</h3>
+      </header>
+      <p className="muted small">{L('Rows far from the others when all variables of the model are taken together (Mahalanobis distance, p < .001). Check them for typing errors or careless answers. Leave a row out only for a reason you can state; a few are normal in a large sample.', '把模型的所有变量放在一起看，与其他行相差很远的行（马氏距离，p < .001）。请检查是否录入错误或乱答。只有能说明理由时才剔除；大样本里出现几行是正常的。')}</p>
+      {omit.length > 0 && (
+        <p className="small">
+          {L(`Left out: row ${omit.map((i) => i + 1).join(', ')}.`, `已剔除：第 ${omit.map((i) => i + 1).join('、')} 行。`)}{' '}
+          <button type="button" className="link" onClick={() => set([])}>
+            {L('Use all rows again', '恢复使用所有行')}
+          </button>
+        </p>
+      )}
+      {list.length > 0 && (
+        <div className="table-wrap">
+          <table className="table" style={{ width: 'auto' }}>
+            <thead>
+              <tr>
+                <th>{L('Row', '行')}</th>
+                <th className="num">d²</th>
+                <th className="num">p</th>
+                <th>{L('Values', '取值')}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {list.slice(0, 15).map((x) => (
+                <tr key={x.row}>
+                  <td>{x.row + 1}</td>
+                  <td className="num">{num(x.d2, 1)}</td>
+                  <td className="num">{pText(x.p)}</td>
+                  <td className="small">{names.slice(0, 16).map((v) => `${v} ${(p.data as RawData).columns.find((c) => c.name === v)?.values[x.row] ?? ''}`).join(', ')}{names.length > 16 ? ' …' : ''}</td>
+                  <td>
+                    <button type="button" className="link small" onClick={() => set([...omit, x.row])}>
+                      {L('Leave out', '剔除')}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 

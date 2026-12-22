@@ -8,11 +8,12 @@ import { APP_VERSION, UserError, emptyProject, findModel, newId, optionsSchema, 
 import { parseSyntax, writeSyntax } from '../core/syntax.ts';
 import { analyze, filterLabel, describe as describeColumn, mardia, type Effect, type Estimate, type Result } from '../core/results.ts';
 import { chisqDifference, invariance } from '../core/invariance.ts';
+import { comparePaths } from '../core/groups.ts';
 import { compile } from '../core/spec.ts';
 import { chol, fromRows } from '../core/linalg.ts';
 import { nesting } from '../core/compare.ts';
-import { makeSample, numericColumn, reverseColumn, rowFilter, suspectCodes } from '../core/sample.ts';
-import { reportText, tables, verdicts, invarianceText, type Table } from '../core/report.ts';
+import { makeSample, numericColumn, reverseColumn, rowFilter, suspectCodes, unusualRows } from '../core/sample.ts';
+import { reportText, tables, verdicts, invarianceText, pathsText, type Table } from '../core/report.ts';
 import { Store } from '../app/store.ts';
 import { DATA_EXT, importData } from '../app/importers.ts';
 import { makeExport, EXPORT_KINDS } from '../app/exporters.ts';
@@ -56,11 +57,19 @@ Only summary statistics are returned, never the rows of the data.`,
     throw new UserError(`No project “${ref}”. Projects: ${all.map((x) => `${x.name} (${x.id})`).slice(0, 20).join('; ') || 'none yet; call create_project'}.`);
   };
   const variables = (p: Project) => (p.data ? (p.data.kind === 'raw' ? p.data.columns.map((c) => c.name) : p.data.names) : []);
+  /** One letter missing, added, wrong or swapped */
+  const slip = (a: string, b: string) => {
+    if (Math.abs(a.length - b.length) > 1 || a.length < 4) return false;
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    const [x, y] = [a.slice(i), b.slice(i)];
+    return x.slice(1) === y.slice(1) || x.slice(1) === y || x === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+  };
   const close = (name: string, list: string[]) => {
     const n = name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
     return list.filter((x) => {
       const y = x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-      return y === n || (n.length > 2 && (y.includes(n) || n.includes(y)));
+      return y === n || slip(n, y) || (n.length > 2 && (y.includes(n) || n.includes(y)));
     }).slice(0, 5);
   };
   const checkNames = (p: Project, m: Model) => {
@@ -79,8 +88,9 @@ Only summary statistics are returned, never the rows of the data.`,
     chisq_convention: z.enum(['normal', 'wishart']).optional().describe('normal: N as in lavaan and Mplus (default); wishart: N − 1 as in Amos and LISREL'),
     filter_column: z.string().optional().describe('Use only rows where this column equals filter_value; "" removes the filter'),
     filter_value: z.union([z.string(), z.number()]).optional(),
+    leave_out_rows: z.array(z.number().int().min(1)).max(1000).optional().describe('Row numbers of the data (from 1, header not counted) to leave out, for a reason the person has given; [] uses all rows again'),
   };
-  type Opt = { estimator?: string; bootstrap?: number; ci_level?: number; chisq_convention?: Options['likelihood']; filter_column?: string; filter_value?: string | number };
+  type Opt = { estimator?: string; bootstrap?: number; ci_level?: number; chisq_convention?: Options['likelihood']; filter_column?: string; filter_value?: string | number; leave_out_rows?: number[] };
   const withOptions = (p: Project, a: Opt): Options => {
     const o: Options = { ...p.options };
     if (a.estimator) {
@@ -92,6 +102,13 @@ Only summary statistics are returned, never the rows of the data.`,
     if (a.bootstrap !== undefined) o.bootstrap = a.bootstrap;
     if (a.ci_level !== undefined) o.ciLevel = a.ci_level;
     if (a.chisq_convention) o.likelihood = a.chisq_convention;
+    if (a.leave_out_rows) {
+      const n = p.data?.kind === 'raw' ? (p.data.columns[0]?.values.length ?? 0) : 0;
+      const bad = a.leave_out_rows.find((i) => i > n);
+      if (bad) throw new UserError(`There is no row ${bad}: the data has ${n} rows.`);
+      if (a.leave_out_rows.length) o.omit = [...new Set(a.leave_out_rows.map((i) => i - 1))].sort((x, y) => x - y);
+      else delete o.omit;
+    }
     if (a.filter_column === '') delete o.filter;
     else if (a.filter_column !== undefined) {
       if (a.filter_value === undefined) throw new UserError('Give filter_value together with filter_column.');
@@ -126,7 +143,7 @@ Only summary statistics are returned, never the rows of the data.`,
   };
 
   /** Said in every answer, because a filter set earlier is easy to forget */
-  const limited = (r: Result) => (r.filter ? { only_rows_where: `${r.filter} (a saved filter; remove it with filter_column: "")` } : {});
+  const limited = (r: Result) => ({ ...(r.omitted ? { rows_left_out_by_hand: r.omitted } : {}), ...(r.filter ? { only_rows_where: `${r.filter} (a saved filter; remove it with filter_column: "")` } : {}) });
   const usable = (r: Result) => r.converged && !r.notes.some((n) => n.level === 'error');
   const notesOf = (r: Result) => r.notes.map((n) => `${n.level === 'info' ? 'note' : n.level}: ${n.en}`);
   const fitOut = (r: Result) => {
@@ -219,7 +236,8 @@ Only summary statistics are returned, never the rows of the data.`,
         return { imported: 'matrix', variables: r.matrix.names, n: N, note: r.matrix.correlation && !r.matrix.hasSd ? 'A correlation matrix without standard deviations: standardised results are right, but unstandardised estimates and all standard errors refer to standardised variables.' : undefined };
       }
       const d = { ...(r.data as Extract<Project['data'], { kind: 'raw' }>), missingCodes: missing_codes ?? [] };
-      store.change(id, { set: { data: d } });
+      const { omit: _o, ...keep } = p.options;
+      store.change(id, { set: { data: d, options: keep } });
       const text = d.columns.filter((c) => c.values.some((v) => typeof v === 'string')).map((c) => c.name);
       const codes = suspectCodes(d);
       const broken = p.models.filter((m) => m.nodes.some((x) => x.kind === 'observed' && !d.columns.some((c) => c.name === x.name))).map((m) => m.name);
@@ -270,7 +288,7 @@ Only summary statistics are returned, never the rows of the data.`,
   server.registerTool(
     'describe_data',
     {
-      description: 'Descriptive statistics per variable (n, missing, mean, SD, min, max, skewness, excess kurtosis) and, for chosen variables, their correlations and multivariate normality. No row-level data is returned.',
+      description: 'Descriptive statistics per variable (n, missing, mean, SD, min, max, skewness, excess kurtosis) and, for chosen variables, their correlations, multivariate normality and the row numbers of multivariate outliers (Mahalanobis distance, p < .001). The values in the rows are not returned.',
       inputSchema: { project, variables: z.array(z.string()).max(60).optional().describe('Default: all numeric variables (up to 60). Correlations are given when 2 or more are named'), },
       annotations: { readOnlyHint: true },
     },
@@ -311,7 +329,11 @@ Only summary statistics are returned, never the rows of the data.`,
         const m = mardia(s.groups[0].rows!, s.n, k);
         extra = { complete_rows: s.n, correlations: num.map((n, i) => [n, ...num.slice(0, i + 1).map((_, j) => r3(S.a[i * k + j] / Math.sqrt(S.a[i * k + i] * S.a[j * k + j])))]), mardia_kurtosis: m ? { excess: r3(m.kurtosis, 2), critical_ratio: r3(m.cr, 2), reading: m.cr > 5 ? 'clearly non-normal: consider estimator "mlm" or bootstrap' : 'no strong departure from multivariate normality' } : 'not available: some variables are exact combinations of others' };
       }
-      return { rows: rows.length, ...(p.options.filter ? { filter: p.options.filter } : {}), numeric: stats, ...(text.length ? { text } : {}), ...extra };
+      if (vars && num.length > 1) {
+        const far = unusualRows(d, num, p.options);
+        extra = { ...extra, unusual_rows: far.length ? { rows: far.slice(0, 20).map((x) => ({ row: x.row + 1, d2: r3(x.d2, 1), p: rp(x.p) })), advice: 'Ask the person to check these rows. Leave out (leave_out_rows in fit_model) only for a stated reason.' } : 'none with p < .001' };
+      }
+      return { rows: rows.length, ...(p.options.filter ? { filter: p.options.filter } : {}), ...(p.options.omit?.length ? { left_out_rows: p.options.omit.map((i) => i + 1) } : {}), numeric: stats, ...(text.length ? { text } : {}), ...extra };
     }),
   );
 
@@ -553,6 +575,32 @@ Only summary statistics are returned, never the rows of the data.`,
     }),
   );
 
+  server.registerTool(
+    'compare_paths',
+    {
+      description: 'Do the structural paths differ between groups (multi-group analysis, moderation by a grouping variable)? Loadings are held equal; then the paths are held equal, all together and one at a time (Δχ²). Gives the path estimates of every group. For models with factors check test_invariance (metric level) first.',
+      inputSchema: { project, model, group: z.string().describe('Column that defines the groups'), values: z.array(z.string()).min(2).max(10).optional().describe('Only these groups') },
+    },
+    wrap(({ project, model, group, values }: { project: string; model?: string; group: string; values?: string[] }) => {
+      const { p } = open(project);
+      const m = findModel(p, model);
+      const all = variables(p);
+      if (p.data?.kind === 'cov') throw new UserError('Comparing groups needs raw data; this project has a covariance matrix.');
+      if (!all.includes(group)) throw new UserError(`No column “${group}”.${close(group, all).length ? ` Did you mean ${close(group, all).join(', ')}?` : ''}`);
+      const v = comparePaths(p, m, group, values);
+      return {
+        model: m.name,
+        groups: v.groups,
+        rows_dropped: v.dropped || undefined,
+        fit_with_paths_free: { chisq: r3(v.base.chisq), df: v.base.df, cfi: r3(v.base.cfi), rmsea: r3(v.base.rmsea) },
+        ...(v.metric ? { equal_loadings_hold: v.metric.holds } : {}),
+        all_paths_equal: { delta_chisq: r3(v.equal.dChisq), delta_df: v.equal.dDf, p: rp(v.equal.p) },
+        paths: v.paths.map((x) => ({ path: `${x.from} → ${x.to}`, by_group: Object.fromEntries(v.groups.map((g, i) => [g.value, { beta: r3(x.est[i].std), b: r3(x.est[i].b), se: r3(x.est[i].se), p: rp(x.est[i].p) }])), delta_chisq_if_equal: r3(x.dChisq), delta_df: x.dDf, p: rp(x.p) })),
+        reading: pathsText(v, 'en'),
+      };
+    }),
+  );
+
   // ---------- Output ----------
 
   server.registerTool(
@@ -571,7 +619,7 @@ Only summary statistics are returned, never the rows of the data.`,
     'export',
     {
       description: 'Save a file to the export folder (Downloads by default) and return its path: docx (report and tables), xlsx (all tables), report-txt, syntax (lavaan), r (an R script that reproduces the analysis), svg (the path diagram), project.',
-      inputSchema: { project, model, kind: z.enum(EXPORT_KINDS as [string, ...string[]]), language: z.enum(['en', 'zh']).optional(), group: z.string().optional().describe('docx, xlsx: also include the invariance test across this column') },
+      inputSchema: { project, model, kind: z.enum(EXPORT_KINDS as [string, ...string[]]), language: z.enum(['en', 'zh']).optional(), group: z.string().optional().describe('docx, xlsx: also include the comparison of groups by this column (invariance and paths)') },
     },
     wrap(({ project, model, kind, language, group }: { project: string; model?: string; kind: string; language?: 'en' | 'zh'; group?: string }) => {
       const { id, p } = open(project);
@@ -583,7 +631,7 @@ Only summary statistics are returned, never the rows of the data.`,
       } catch (e) {
         if (kind !== 'svg') throw e;
       }
-      const f = makeExport(p, m, kind as (typeof EXPORT_KINDS)[number], { lang: language ?? 'en', result, ...(group && need && kind !== 'svg' ? { invariance: invariance(p, m, group) } : {}) });
+      const f = makeExport(p, m, kind as (typeof EXPORT_KINDS)[number], { lang: language ?? 'en', result, ...(group && need && kind !== 'svg' ? { ...(m.edges.some((e) => e.kind === 'load') ? { invariance: invariance(p, m, group) } : {}), ...(m.edges.some((e) => e.kind === 'reg' && e.fixed === undefined) ? { paths: comparePaths(p, m, group) } : {}) } : {}) });
       const s = saveFile(f.fileName, f.data);
       return { saved: s.path, ...(kind === 'docx' ? { note: 'The Word file made here has no picture; exporting from the app adds the path diagram.' } : {}) };
     }),

@@ -2,6 +2,7 @@
 import type { Project, Change } from '../../core/model.ts';
 import type { Result } from '../../core/results.ts';
 import type { Invariance } from '../../core/invariance.ts';
+import type { PathComparison } from '../../core/groups.ts';
 import type { DiagramOptions } from '../../core/diagram.ts';
 import type { Imported } from '../../app/importers.ts';
 
@@ -75,7 +76,7 @@ export const api = {
   remove: (id: string) => req<{ ok: boolean }>('DELETE', `/api/projects/${id}`, {}),
   duplicate: (id: string, lang: string) => req<{ id: string }>('POST', `/api/projects/${id}/duplicate`, { lang }),
   readData: (name: string, data: string) => req<Imported>('POST', '/api/read-data', { name, data }),
-  export: (id: string, b: { kind: string; lang: string; model: string; result?: Result; invariance?: Invariance; diagram?: DiagramOptions; png?: { data: string; w: number; h: number } }) => req<Saved>('POST', `/api/projects/${id}/export`, b),
+  export: (id: string, b: { kind: string; lang: string; model: string; result?: Result; invariance?: Invariance; paths?: PathComparison; diagram?: DiagramOptions; png?: { data: string; w: number; h: number } }) => req<Saved>('POST', `/api/projects/${id}/export`, b),
   saveImage: (b: { fileName: string; png?: string; svg?: string }) => req<Saved>('POST', '/api/save-image', b),
   reveal: (path: string) => req<{ ok: boolean }>('POST', '/api/reveal', { path }),
   openDataFolder: () => req<{ ok: boolean }>('POST', '/api/open-data-folder', {}),
