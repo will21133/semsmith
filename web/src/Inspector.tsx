@@ -56,7 +56,7 @@ export function FitCard({ r }: { r: Result }) {
   );
 }
 
-function EstimateLines({ e, level }: { e: Estimate; level: number }) {
+function EstimateLines({ e, level, waiting }: { e: Estimate; level: number; waiting: boolean }) {
   const pc = Math.round(level * 100);
   const line = (k: string, v: ReactNode) => (
     <tr>
@@ -72,7 +72,7 @@ function EstimateLines({ e, level }: { e: Estimate; level: number }) {
         {e.free && line('SE', num(e.se))}
         {e.free && line('p', pText(e.p))}
         {e.free && e.lo !== null && line(`${pc}% CI`, `[${num(e.lo)}, ${num(e.hi)}]`)}
-        {e.boot && line(L(`Bootstrap ${pc}%`, `自助法 ${pc}%`), `[${num(e.boot.lo)}, ${num(e.boot.hi)}]`)}
+        {(e.boot || waiting) && e.free && line(L(`Bootstrap ${pc}%`, `自助法 ${pc}%`), e.boot ? `[${num(e.boot.lo)}, ${num(e.boot.hi)}]` : '…')}
       </tbody>
     </table>
   );
@@ -110,7 +110,7 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
           <label className="row">
             <span className="row-label">{L('Name', '名称')}</span>
             <span className="row-control">
-              <TextInput value={node.name} onChange={(v) => v.trim() && !m.nodes.some((n) => n.name === v.trim()) && change(E.updateNode(m, node.id, (n) => ({ ...n, name: v.trim().slice(0, 200) })), L('Rename', '重命名'))} />
+              <TextInput value={node.name} onChange={(v) => v.trim() && !m.nodes.some((n) => n.name === v.trim()) && change(E.updateNode(m, node.id, (n) => ({ ...n, name: v.trim().replace(/"/g, '').slice(0, 200) || n.name })), L('Rename', '重命名'))} />
             </span>
           </label>
         ) : (
@@ -185,7 +185,7 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
         <p className="big-name">
           {nameOf(a)} {kind === 'cov' ? '↔' : '→'} {nameOf(b)}
         </p>
-        {est && <EstimateLines e={est} level={r!.ciLevel} />}
+        {est && <EstimateLines e={est} level={r!.ciLevel} waiting={fit.running && p.options.bootstrap > 0} />}
         {est && !est.free && edge?.fixed === undefined && kind === 'load' && <p className="small muted">{L('Fixed at 1 to give the factor its scale. Its standardised value is estimated.', '固定为 1，用来确定潜变量的单位；标准化值照常估计。')}</p>}
         <label className="row">
           <span className="row-label">{L('Label', '标签')}</span>
@@ -204,8 +204,8 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
           <Segmented
             value={edge.kind as 'load' | 'reg'}
             options={[
-              { value: 'load', label: L('Measures it', '测量它') },
-              { value: 'reg', label: L('Predicts it', '预测它') },
+              { value: 'load', label: L('Is measured by it', '是它的题目') },
+              { value: 'reg', label: L('Is predicted by it', '受它影响') },
             ]}
             onChange={(k) => change(E.updateEdge(m, edge.id, (e) => ({ ...e, kind: k })), L('Change arrow', '修改箭头'))}
           />
@@ -221,6 +221,11 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
         <h3>
           {L('Model fit', '模型拟合')}
           {fit.running && <span className="spinner" aria-label={L('Calculating', '计算中')} />}
+          {fit.progress !== null && (
+            <span className="small muted progress">
+              {L('Bootstrap', '自助法')} {Math.round(fit.progress * 100)}%
+            </span>
+          )}
         </h3>
         {fit.error && (
           <ul className="notes">
@@ -242,20 +247,13 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
             </button>
           </div>
         )}
-        {fit.progress !== null && (
-          <p className="small progress">
-            {L('Bootstrap', '自助法')} {Math.round(fit.progress * 100)}%
-            <span className="bar">
-              <span style={{ width: `${fit.progress * 100}%` }} />
-            </span>
-          </p>
-        )}
       </div>
     );
   }
   return (
     <aside className="inspector">
-      {body}
+      {/* The key gives every object its own fields: text typed for one never lands on another */}
+      <div key={one ?? 'none'}>{body}</div>
       <EstimationSettings ctx={ctx} />
       <Section title={L('Defined parameters', '自定义参数')} open={m.defined.length > 0}>
         <DefinedList ctx={ctx} />
@@ -308,7 +306,7 @@ export function EstimationSettings({ ctx }: { ctx: Ctx }) {
               ...(raw
                 ? [
                     { value: 'mlm' as const, label: L('Robust ML (non-normal data)', '稳健 ML（非正态数据）') },
-                    { value: 'fiml' as const, label: L('FIML (uses incomplete rows)', 'FIML（利用不完整的行）') },
+                    { value: 'fiml' as const, label: L('FIML (missing values)', 'FIML（有缺失值）') },
                   ]
                 : []),
             ]}

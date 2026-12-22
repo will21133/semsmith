@@ -1,5 +1,6 @@
 // Everything the user sees after fitting: estimates, fit indices, effects, modification indices, reliability, warnings.
 import { UserError, type Model, type Options, type Project } from './model.ts';
+import { verdicts } from './verdict.ts';
 import { compile, type Element, type Op, type Spec } from './spec.ts';
 import { makeSample, groupFromRows, suspectCodes, type GroupSample, type Sample } from './sample.ts';
 import { fit, refit, evaluate, information, candidateScores, caseScores, implied, weight, type FitResult, type GroupState } from './estimate.ts';
@@ -526,7 +527,11 @@ function planDerived(spec: Spec, m: Model): DerivedPlan {
   const labels = new Map<string, number>();
   spec.parLabels.forEach((l, i) => l && labels.set(l, i));
   const fixedLabels = new Map<string, number>();
-  for (const e of m.edges) if (e.label && e.fixed !== undefined) fixedLabels.set(e.label, e.fixed);
+  // Also the arrow that sets a factor's scale, which is held at 1
+  for (const e of m.edges) {
+    const x = e.label && spec.elements.find((y) => y.edge === e.id && y.par < 0);
+    if (x) fixedLabels.set(e.label!, x.value);
+  }
   const defs = m.defined.map((d) => ({ d, e: parseExpr(d.expr) }));
   const known = new Set<string>([...labels.keys(), ...fixedLabels.keys()]);
   for (const { d, e } of defs) {
@@ -821,6 +826,27 @@ export function filterLabel(d: Project['data'], f: NonNullable<Options['filter']
   return (d?.kind === 'raw' ? d.columns.find((c) => c.name === f.column)?.labels?.[String(f.value)] : undefined) ?? String(f.value);
 }
 
+function findLoop(spec: Spec): number[] | null {
+  const next = new Map<number, number[]>();
+  for (const e of spec.elements) if (e.mat === 'A' && e.group === 0) next.set(e.j, [...(next.get(e.j) ?? []), e.i]);
+  const done = new Set<number>();
+  const walk = (i: number, path: number[]): number[] | null => {
+    if (path.includes(i)) return [...path.slice(path.indexOf(i)), i];
+    if (done.has(i)) return null;
+    for (const k of next.get(i) ?? []) {
+      const l = walk(k, [...path, i]);
+      if (l) return l;
+    }
+    done.add(i);
+    return null;
+  };
+  for (let i = 0; i < spec.t; i++) {
+    const l = walk(i, []);
+    if (l) return l;
+  }
+  return null;
+}
+
 export interface AnalyzeOptions {
   onProgress?: (done: number, of: number) => void;
 }
@@ -943,6 +969,13 @@ export function analyze(p: Pick<Project, 'data' | 'options'>, m: Model, x: Analy
     const sus = suspectCodes(p.data, spec.names.slice(0, spec.p));
     if (sus.length) note('warn', 'codes', `Possible missing-value codes treated as real answers: ${sus.map((s) => `${s.code} in ${s.columns.map((c) => `${c.name} (${c.count})`).join(', ')}`).join('; ')}. Set them as missing-value codes (Data page), or the results are wrong.`, `疑似缺失值代码被当成了真实回答：${sus.map((s) => `${s.columns.map((c) => `${c.name}（${c.count} 个）`).join('、')} 中的 ${s.code}`).join('；')}。请在“数据”页设为缺失值代码，否则结果是错的。`);
   }
+  const low = reliability.filter((x) => x.ave !== null && x.ave < 0.5);
+  if (low.length && r.converged) note('info', 'ave', `AVE below .50: ${low.map((x) => `${x.factor} (${x.ave!.toFixed(2)})`).join(', ')}. By the usual rule these factors explain less than half of the variance of their items.`, `AVE 低于 .50：${low.map((x) => `${x.factor}（${x.ave!.toFixed(2)}）`).join('、')}。按常用标准，这些潜变量解释的题目方差不到一半。`);
+  const poor = r.converged ? verdicts(f).filter((v) => v.level === 'poor' && v.key !== 'chisqDf') : [];
+  if (poor.length) note('warn', 'poorfit', `The model does not fit well (${poor.map((v) => `${v.key.toUpperCase()} = ${v.value.toFixed(3)}`).join(', ')}). The modification indices and residual correlations show where. Do not interpret the paths as they stand.`, `模型拟合不好（${poor.map((v) => `${v.key.toUpperCase()} = ${v.value.toFixed(3)}`).join('，')}）。修正指数和残差相关会显示问题在哪里；目前不宜解读路径。`);
+  // A variable that, through others, points back to itself
+  const loop = findLoop(spec);
+  if (loop) note('warn', 'loop', `There is a feedback loop: ${loop.map((i) => spec.names[i]).join(' → ')}. Such a model assumes a system in balance and is hard to identify with data from one time point; R² has no clear meaning. If you did not intend it, turn or delete an arrow.`, `模型里有回路：${loop.map((i) => spec.names[i]).join(' → ')}。这类模型假设系统处于平衡状态，用一个时间点的数据很难识别，R² 也没有明确含义。如果不是有意为之，请反转或删除其中一个箭头。`);
   const two = lat.filter((l) => spec.elements.filter((e) => e.mat === 'A' && e.j === l && e.op === '=~').length === 2);
   if (two.length) note('info', 'twoitems', `Only two indicators for ${two.map((l) => spec.names[l]).join(', ')}. Three or more make a factor more stable.`, `${two.map((l) => spec.names[l]).join('、')} 只有两个指标；三个以上的指标更稳定。`);
   if (sample.groups.every((g) => g.rows && !g.patterns) && o.estimator === 'ml') {

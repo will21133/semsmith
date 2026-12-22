@@ -24,6 +24,15 @@ function kindOf(m: Model, from: string, to: string): 'load' | 'reg' {
   return structural ? 'reg' : 'load';
 }
 
+/** Whether the diagram still stands exactly as arranged automatically (shifted as a whole at most). */
+export function isArranged(m: Model): boolean {
+  if (m.nodes.length < 3) return false;
+  const a = layout(m);
+  const dx = a[0].x - m.nodes[0].x;
+  const dy = a[0].y - m.nodes[0].y;
+  return a.every((n, i) => Math.abs(n.x - m.nodes[i].x - dx) < 2 && Math.abs(n.y - m.nodes[i].y - dy) < 2);
+}
+
 export function connect(m: Model, from: string, to: string, kind: 'path' | 'cov'): Model | null {
   if (from === to) return null;
   if (kind === 'cov') {
@@ -35,7 +44,9 @@ export function connect(m: Model, from: string, to: string, kind: 'path' | 'cov'
   let edges = m.edges;
   // An indicator that starts to predict or be predicted keeps its factor arrow, but as an ordinary path
   if (k === 'reg') edges = edges.map((e) => (e.kind === 'load' && e.to === from && m.nodes.find((n) => n.id === from)?.kind === 'observed' ? { ...e, kind: 'reg' as const } : e));
-  return { ...m, edges: [...edges, { id: newId(), kind: k, from, to }] };
+  const next = { ...m, edges: [...edges, { id: newId(), kind: k, from, to }] };
+  // Factors listed in a column would hide the paths between them. While nothing was moved by hand, keep the arrangement automatic
+  return k === 'reg' && isArranged(m) ? { ...next, nodes: layout(next) } : next;
 }
 
 /** Add variables as indicators of a factor, placed next to its other indicators. */

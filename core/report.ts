@@ -2,13 +2,18 @@
 import { APP_VERSION, indicatorIds, type Edge, type Model, type Options, type Project } from './model.ts';
 import type { Effect, Estimate, FitIndices, Result } from './results.ts';
 import { measurementPart, type Invariance } from './invariance.ts';
-import { writeSyntax } from './syntax.ts';
+import { NAME, writeSyntax } from './syntax.ts';
+import { verdicts } from './verdict.ts';
+
+export { verdicts, type Verdict } from './verdict.ts';
 
 export type Lang = 'en' | 'zh';
 export interface Table {
   title: string;
   rows: string[][];
   note?: string;
+  /** Short name for an Excel sheet */
+  sheet?: string;
 }
 
 export const num = (v: number | null | undefined, d = 3) => (v === null || v === undefined || !Number.isFinite(v) ? '–' : (v < 0 && Number(Math.abs(v).toFixed(d)) !== 0 ? '−' : '') + Math.abs(v).toFixed(d));
@@ -16,27 +21,6 @@ export const num = (v: number | null | undefined, d = 3) => (v === null || v ===
 export const num1 = (v: number | null | undefined, d = 2) => num(v, d).replace(/^(−?)0\./, '$1.');
 export const pText = (p: number | null | undefined) => (p === null || p === undefined ? '–' : p < 0.001 ? '< .001' : num1(p, 3));
 const pEq = (p: number | null) => (p === null ? '' : p < 0.001 ? 'p < .001' : `p = ${num1(p, 3)}`);
-
-/** Usual cut-offs, with the wording kept to what they are: conventions. */
-export interface Verdict {
-  key: 'chisq' | 'cfi' | 'tli' | 'rmsea' | 'srmr' | 'chisqDf';
-  value: number;
-  level: 'good' | 'ok' | 'poor';
-  rule: string;
-}
-export function verdicts(f: FitIndices): Verdict[] {
-  if (f.df <= 0) return [];
-  const s = f.scaled;
-  const out: Verdict[] = [];
-  const up = (key: Verdict['key'], v: number | null, good: number, ok: number) => v !== null && out.push({ key, value: v, level: v >= good ? 'good' : v >= ok ? 'ok' : 'poor', rule: `≥ ${num1(good)} / ≥ ${num1(ok)}` });
-  const dn = (key: Verdict['key'], v: number | null, good: number, ok: number, d = 2) => v !== null && out.push({ key, value: v, level: v <= good ? 'good' : v <= ok ? 'ok' : 'poor', rule: d ? `≤ ${num1(good, d)} / ≤ ${num1(ok, d)}` : `≤ ${good} / ≤ ${ok}` });
-  dn('chisqDf', s ? s.chisq / f.df : f.chisqDf, 3, 5, 0);
-  up('cfi', s ? s.cfi : f.cfi, 0.95, 0.9);
-  up('tli', s ? s.tli : f.tli, 0.95, 0.9);
-  dn('rmsea', s ? s.rmsea : f.rmsea, 0.06, 0.08);
-  dn('srmr', f.srmr, 0.08, 0.1);
-  return out;
-}
 
 export function fitSentence(r: Result, lang: Lang): string {
   const f = r.fit;
@@ -67,6 +51,8 @@ const estimatorText = (r: Result, o: Options, lang: Lang) => {
 export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Result, lang: Lang): string {
   const zh = lang === 'zh';
   const out: string[] = [];
+  // Fit, measurement, paths and indirect effects are separate paragraphs
+  const para = () => out.length && out[out.length - 1] !== '\n\n' && out.push('\n\n');
   const o = p.options;
   const lat = m.nodes.filter((n) => n.kind === 'latent').length;
   const reg = m.edges.some((e) => e.kind === 'reg');
@@ -93,6 +79,7 @@ export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Re
   const bad = r.notes.filter((n) => n.code === 'heywood' || n.code === 'latentnpd' || n.code === 'codes');
   for (const b of bad) out.push(zh ? `注意：${b.zh}` : `Note: ${b.en}`);
   const loads = r.estimates.filter((e) => e.role === 'loading' && e.std !== null);
+  para();
   if (loads.length) {
     const rev = r.reliability.flatMap((x) => (x.items.length > 2 ? x.reversed : []));
     const s = loads.map((e) => (rev.includes(e.rhs) ? Math.abs(e.std!) : e.std!));
@@ -109,30 +96,32 @@ export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Re
   const rel = r.reliability.filter((x) => x.cr !== null);
   if (rel.length) out.push(zh ? `组合信度（CR）为 ${rel.map((x) => `${x.factor} ${num1(x.cr)}`).join('、')}；平均方差提取量（AVE）为 ${rel.map((x) => `${x.factor} ${num1(x.ave)}`).join('、')}。` : `Composite reliability was ${rel.map((x) => `${num1(x.cr)} for ${x.factor}`).join(', ')}; average variance extracted was ${rel.map((x) => `${num1(x.ave)} for ${x.factor}`).join(', ')}.`);
   const regs = r.estimates.filter((e) => e.role === 'regression' && e.free);
+  para();
   if (regs.length) {
     const one = (e: Estimate) => `${e.rhs} → ${e.lhs}: β = ${num1(e.std)}, B = ${num(e.est, 2)}, SE = ${num(e.se, 2)}, ${pEq(e.p)}`;
     out.push(zh ? `结构路径：${regs.map(one).join('；')}。` : `Structural paths: ${regs.map(one).join('; ')}.`);
   }
+  const struct = r.r2.filter((x) => regs.some((e) => e.lhs === x.name));
+  if (struct.length) out.push(zh ? `解释的方差：${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join('，')}。` : `Variance explained: ${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join(', ')}.`);
   const spec = r.effects.filter((e) => e.kind === 'specific' && e.path!.length > 2);
   const def = r.effects.filter((e) => e.kind === 'defined');
   const eff = [...spec.slice(0, 12), ...def];
+  para();
   if (eff.length) {
     const lvl = Math.round(r.ciLevel * 100);
     const one = (e: Effect) => {
       const iv = e.boot ? `[${num(e.boot.lo, 3)}, ${num(e.boot.hi, 3)}]` : `[${num(e.lo, 3)}, ${num(e.hi, 3)}]`;
       return `${e.kind === 'defined' ? e.path![0] : e.path!.join(' → ')} = ${num(e.est, 3)}, ${lvl}% CI ${iv}`;
     };
-    const how = r.bootstrap ? (zh ? `偏差校正的自助法区间，${r.bootstrap.used} 次重复抽样` : `bias-corrected bootstrap intervals, ${r.bootstrap.used} resamples`) : zh ? 'Delta 法（正态近似）区间；间接效应建议改用自助法' : 'delta-method (normal) intervals; bootstrap intervals are preferable for indirect effects';
-    out.push(zh ? `间接效应与自定义参数（${how}）：${eff.map(one).join('；')}。` : `Indirect effects and defined parameters (${how}): ${eff.map(one).join('; ')}.`);
+    const how = r.bootstrap ? (zh ? `偏差校正的自助法区间，${r.bootstrap.used} 次重复抽样` : `bias-corrected bootstrap intervals, ${r.bootstrap.used} resamples`) : p.data?.kind === 'cov' ? (zh ? 'Delta 法（正态近似）区间；自助法需要原始数据' : 'delta-method (normal) intervals; bootstrap intervals would need the raw data') : zh ? 'Delta 法（正态近似）区间；间接效应建议改用自助法' : 'delta-method (normal) intervals; bootstrap intervals are preferable for indirect effects';
+    out.push(zh ? `间接效应${def.length ? '与自定义参数' : ''}（非标准化；${how}）：${eff.map(one).join('；')}。` : `Indirect effects${def.length ? ' and defined parameters' : ''} (unstandardised; ${how}): ${eff.map(one).join('; ')}.`);
     const clear = spec.slice(0, 12).filter((e) => { const [a, b] = e.boot ? [e.boot.lo, e.boot.hi] : [e.lo, e.hi]; return a !== null && b !== null && a * b > 0; });
     const not = spec.slice(0, 12).filter((e) => !clear.includes(e));
     const path = (e: Effect) => e.path!.join(' → ');
     if (clear.length) out.push(zh ? `${clear.map(path).join('；')} 的间接效应显著（区间不包含 0）。` : `The indirect ${clear.length > 1 ? 'effects' : 'effect'} ${clear.map(path).join('; ')} ${clear.length > 1 ? 'were' : 'was'} significant (the interval excludes 0).`);
     if (not.length) out.push(zh ? `${not.map(path).join('；')} 的间接效应不显著（区间包含 0）。` : `The indirect ${not.length > 1 ? 'effects' : 'effect'} ${not.map(path).join('; ')} ${not.length > 1 ? 'were' : 'was'} not significant (the interval includes 0).`);
   }
-  const struct = r.r2.filter((x) => regs.some((e) => e.lhs === x.name));
-  if (struct.length) out.push(zh ? `解释的方差：${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join('，')}。` : `Variance explained: ${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join(', ')}.`);
-  return out.join(zh ? '' : ' ');
+  return out.join(zh ? '' : ' ').replace(/ *\n\n */g, '\n\n').trim();
 }
 
 export function tables(r: Result, lang: Lang): Table[] {
@@ -168,6 +157,7 @@ export function tables(r: Result, lang: Lang): Table[] {
           return [first ? e.lhs : '', e.rhs, num1(e.std, 3), num(e.est) + (e.free ? '' : T(' (fixed)', '（固定）')), num(e.se), num(e.z, 2), e.free ? pText(e.p) : '–', x ? num1(x.alpha, 3) : '', x ? num1(x.cr, 3) : '', x ? num1(x.ave, 3) : ''];
         }),
       ],
+      ...(load.some((e) => !e.free && e.est === 1) ? { note: T('(fixed): held at 1 to give the factor its scale, so it has no test. Its standardised loading is estimated like the others.', '（固定）：固定为 1 以确定潜变量的单位，因此没有显著性检验；其标准化载荷照常估计。') } : {}),
     });
   }
   const reg = r.estimates.filter((e) => e.role === 'regression');
@@ -181,13 +171,24 @@ export function tables(r: Result, lang: Lang): Table[] {
     });
   const eff = r.effects;
   if (eff.length) {
-    const name: Record<Effect['kind'], string> = { direct: T('Direct', '直接'), indirect: T('Total indirect', '总间接'), total: T('Total', '总效应'), specific: T('Specific indirect', '特定间接'), defined: T('Defined', '自定义') };
+    // One block for each pair: total, direct, indirect, then the single routes
+    const order = { total: 0, direct: 1, indirect: 2, specific: 3, defined: 4 };
+    const pairs = [...new Set(eff.map((e) => (e.kind === 'defined' ? `=${e.key}` : `${e.from}>${e.to}`)))];
+    const via = (e: Effect) => T(`via ${e.path!.slice(1, -1).join(' → ')}`, `经 ${e.path!.slice(1, -1).join(' → ')}`);
+    const rows = pairs.flatMap((k) => {
+      const all = eff.filter((e) => (e.kind === 'defined' ? `=${e.key}` : `${e.from}>${e.to}`) === k).sort((x, y) => order[x.kind] - order[y.kind]);
+      const routes = all.filter((e) => e.kind === 'specific' && e.path!.length > 2);
+      return all
+        .filter((e) => e.kind !== 'specific' || (routes.length > 1 && e.path!.length > 2))
+        .map((e, i) => {
+          const what = e.kind === 'defined' ? T('Defined', '自定义') : e.kind === 'total' ? T('Total', '总效应') : e.kind === 'direct' ? T('Direct', '直接') : e.kind === 'specific' ? `– ${via(e)}` : routes.length === 1 ? T(`Indirect ${via(routes[0])}`, `间接（${via(routes[0])}）`) : T('Indirect, total', '间接合计');
+          return [i ? '' : e.kind === 'defined' ? `${e.path![0]} = ${e.expr}` : `${e.from} → ${e.to}`, what, num(e.std), num(e.est), num(e.se), pText(e.p), iv(e.lo, e.hi), ...(boot ? [iv(e.boot?.lo, e.boot?.hi), pText(e.boot?.p)] : [])];
+        });
+    });
     out.push({
       title: T('Direct, indirect and total effects', '直接、间接与总效应'),
-      rows: [
-        [T('Effect', '效应'), T('Path', '路径'), T('Std.', '标准化'), T('Estimate', '估计值'), 'SE', 'p', lvl, ...(boot ? [T(`Bootstrap ${lvl}`, `自助法 ${lvl}`), T('Bootstrap p', '自助法 p')] : [])],
-        ...eff.map((e) => [name[e.kind], e.kind === 'defined' ? `${e.path![0]} = ${e.expr}` : e.path ? e.path.join(' → ') : `${e.from} → ${e.to}`, num(e.std), num(e.est), num(e.se), pText(e.p), iv(e.lo, e.hi), ...(boot ? [iv(e.boot?.lo, e.boot?.hi), pText(e.boot?.p)] : [])]),
-      ],
+      sheet: T('Effects', '效应'),
+      rows: [[T('Path', '路径'), T('Effect', '效应'), T('Std.', '标准化'), T('Estimate', '估计值'), 'SE', 'p', lvl, ...(boot ? [T(`Bootstrap ${lvl}`, `自助法 ${lvl}`), T('Bootstrap p', '自助法 p')] : [])], ...rows],
       ...(boot ? { note: T(`Bias-corrected bootstrap intervals, ${r.bootstrap!.used} resamples, seed ${r.bootstrap!.seed}`, `偏差校正自助法区间，${r.bootstrap!.used} 次重复抽样，随机种子 ${r.bootstrap!.seed}`) } : {}),
     });
   }
@@ -200,8 +201,8 @@ export function tables(r: Result, lang: Lang): Table[] {
   if (r.r2.length) out.push({ title: T('Variance explained', '解释的方差'), rows: [[T('Variable', '变量'), 'R²'], ...r.r2.map((x) => [x.name, num1(x.r2, 3)])] });
   if (r.latentCor) {
     const L = r.latentCor;
-    out.push({ title: T('Discriminant validity: factor correlations with √AVE on the diagonal (Fornell–Larcker)', '区分效度：潜变量相关，对角线为 √AVE（Fornell–Larcker）'), rows: [['', ...L.names], ...L.names.map((n, i) => [n, ...L.names.map((_, j) => (j > i ? '' : num1(L.cor[i][j], 3)))])] });
-    if (L.htmt.some((x) => x.some((v) => v !== null))) out.push({ title: T('Heterotrait–monotrait ratio (HTMT)', '异质-单质比率（HTMT）'), rows: [['', ...L.names], ...L.names.map((n, i) => [n, ...L.names.map((_, j) => (j >= i ? '' : num1(L.htmt[i][j], 3)))])], note: T('Values below .85 (or .90) are usually taken as support for discriminant validity.', '通常认为低于 .85（或 .90）支持区分效度。') });
+    out.push({ title: T('Discriminant validity: factor correlations with √AVE on the diagonal (Fornell–Larcker)', '区分效度：潜变量相关，对角线为 √AVE（Fornell–Larcker）'), sheet: T('Discriminant validity', '区分效度'), rows: [['', ...L.names], ...L.names.map((n, i) => [n, ...L.names.map((_, j) => (j > i ? '' : num1(L.cor[i][j], 3)))])] });
+    if (L.htmt.some((x) => x.some((v) => v !== null))) out.push({ title: T('Heterotrait–monotrait ratio (HTMT)', '异质-单质比率（HTMT）'), sheet: 'HTMT', rows: [['', ...L.names], ...L.names.map((n, i) => [n, ...L.names.map((_, j) => (j >= i ? '' : num1(L.htmt[i][j], 3)))])], note: T('Values below .85 (or .90) are usually taken as support for discriminant validity.', '通常认为低于 .85（或 .90）支持区分效度。') });
   }
   if (r.mi.length) out.push({ title: T('Largest modification indices', '最大的修正指数'), rows: [[T('Parameter', '参数'), 'MI', T('Expected change', '预期变化'), T('Std. change', '标准化变化')], ...r.mi.slice(0, 15).map((x) => [`${x.lhs} ${x.op} ${x.rhs}`, num(x.mi, 2), num(x.epc), num(x.stdEpc)])], note: T('Add a parameter only when theory supports it, and say so in the paper.', '只有理论支持时才增加参数，并在论文中说明。') });
   return out;
@@ -229,7 +230,7 @@ export function invarianceText(v: Invariance, lang: Lang): string {
 export function meansTable(v: Invariance, lang: Lang): Table | null {
   if (v.steps.slice(1, 3).some((s) => !s.holds) || !v.latentMeans.length) return null;
   const zh = lang === 'zh';
-  return { title: zh ? `潜变量均值，与 ${v.groups[0].value} 相比` : `Factor means compared with ${v.groups[0].value}`, rows: [[zh ? '潜变量' : 'Factor', zh ? '组' : 'Group', zh ? '差值' : 'Difference', 'SE', 'z', 'p'], ...v.latentMeans.map((x) => [x.factor, x.group, num(x.est), num(x.se), num(x.z, 2), pText(x.p)])] };
+  return { title: zh ? `潜变量均值，与 ${v.groups[0].value} 相比` : `Factor means compared with ${v.groups[0].value}`, sheet: zh ? '潜变量均值' : 'Factor means', rows: [[zh ? '潜变量' : 'Factor', zh ? '组' : 'Group', zh ? '差值' : 'Difference', 'SE', 'z', 'p'], ...v.latentMeans.map((x) => [x.factor, x.group, num(x.est), num(x.se), num(x.z, 2), pText(x.p)])] };
 }
 
 export function invarianceTable(v: Invariance, lang: Lang): Table {
@@ -238,6 +239,7 @@ export function invarianceTable(v: Invariance, lang: Lang): Table {
   const name = { configural: T('Configural', '构型不变'), metric: T('Metric (loadings)', '弱不变（载荷）'), scalar: T('Scalar (+ intercepts)', '强不变（+截距）'), strict: T('Strict (+ residuals)', '严格不变（+残差）') };
   return {
     title: T(`Measurement invariance across ${v.group}`, `跨“${v.group}”的测量不变性`),
+    sheet: T('Invariance', '测量不变性'),
     rows: [
       [T('Model', '模型'), 'χ²', 'df', 'CFI', 'RMSEA', 'SRMR', 'BIC', 'Δχ²', 'Δdf', 'p', 'ΔCFI', 'ΔRMSEA', T('Holds', '成立')],
       ...v.steps.map((s) => [name[s.level], num(s.fit.chisq, 2), String(s.fit.df), num1(s.fit.cfi, 3), num1(s.fit.rmsea, 3), num1(s.fit.srmr, 3), num(s.fit.bic, 1), s.dChisq === undefined ? '' : num(s.dChisq, 2), s.dDf === undefined ? '' : String(s.dDf), s.dP === undefined ? '' : pText(s.dP), s.dCfi === undefined ? '' : num1(s.dCfi, 3), s.dRmsea === undefined ? '' : num1(s.dRmsea, 3), s.holds === undefined ? '' : s.holds ? T('yes', '是') : T('no', '否')]),
@@ -246,8 +248,30 @@ export function invarianceTable(v: Invariance, lang: Lang): Table {
   };
 }
 
+/** Names that lavaan accepts, unique, by original name. */
+export function safeNames(names: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const used = new Set(names.filter((n) => NAME.test(n)));
+  for (const n of names) {
+    if (NAME.test(n)) {
+      out.set(n, n);
+      continue;
+    }
+    const base = n.replace(/[^\p{L}\p{N}_.]+/gu, '_').replace(/^_+|_+$/g, '').replace(/^(?=\p{N})|^$/u, 'v');
+    let s = base;
+    for (let k = 2; used.has(s); k++) s = `${base}_${k}`;
+    used.add(s);
+    out.set(n, s);
+  }
+  return out;
+}
+
 /** R code that fits exactly the same model in lavaan. */
-export function rScript(p: Project, m0: Model): string {
+export function rScript(p: Project, given: Model): string {
+  // lavaan has no quoted names: “Perceived Value” becomes Perceived_Value
+  const safe = safeNames(given.nodes.map((n) => n.name));
+  const m0: Model = { ...given, nodes: given.nodes.map((n) => ({ ...n, name: safe.get(n.name)! })) };
+  const renamed = given.nodes.filter((n) => n.kind === 'observed' && safe.get(n.name) !== n.name).map((n) => n.name);
   const o = p.options;
   const q = (s: string) => JSON.stringify(s);
   const file = p.data?.source || 'data.csv';
@@ -255,7 +279,7 @@ export function rScript(p: Project, m0: Model): string {
   const lines = [`# ${p.name} – ${m0.name}`, `# Exported from Semsmith ${APP_VERSION}; reproduces the analysis with lavaan`, 'library(lavaan)', ''];
   if (p.data?.kind === 'cov') {
     const d = p.data;
-    lines.push(`vars <- c(${d.names.map(q).join(', ')})`, `S <- matrix(c(${d.cov.flat().join(', ')}), ${d.names.length}, dimnames = list(vars, vars))`);
+    lines.push(`vars <- c(${d.names.map((x) => q(safe.get(x) ?? x)).join(', ')})`, `S <- matrix(c(${d.cov.flat().join(', ')}), ${d.names.length}, dimnames = list(vars, vars))`);
   } else {
     if (/\.z?sav$/i.test(file)) lines.push(`data <- foreign::read.spss(${q(file)}, to.data.frame = TRUE, use.value.labels = FALSE)   # the file must be in the working folder`);
     else if (/\.xlsx$/i.test(file)) lines.push(`data <- as.data.frame(readxl::read_excel(${q(file)}))   # needs the readxl package; the file must be in the working folder`);
@@ -265,6 +289,7 @@ export function rScript(p: Project, m0: Model): string {
     for (const c of p.data?.columns ?? []) if (c.reverse) lines.push(`data[[${q(c.name)}]] <- ${c.reverse.low + c.reverse.high} - data[[${q(c.reverse.of)}]]`);
     if (o.filter) lines.push(`data <- data[which(data[[${q(o.filter.column)}]] == ${typeof o.filter.value === 'number' || /^-?\d+(\.\d+)?$/.test(String(o.filter.value)) ? o.filter.value : q(String(o.filter.value))}), ]`);
   }
+  if (raw) for (const x of renamed) lines.push(`names(data)[names(data) == ${q(x)}] <- ${q(safe.get(x)!)}`);
   // Every specific indirect effect as a defined parameter: unlabelled paths get a label for that
   let m = m0;
   const extra: string[] = [];
@@ -296,8 +321,8 @@ export function rScript(p: Project, m0: Model): string {
       extra.push(`${n} := ${c.map((e) => (e.fixed !== undefined ? String(e.fixed) : label.get(e.id)!)).join('*')}   # ${[name.get(c[0].from), ...c.map((e) => name.get(e.to))].join(' -> ')}`);
     });
   }
-  lines.push('', "model <- '", ...[...writeSyntax(m, true).split('\n'), ...extra].map((l) => '  ' + l), "'", '');
-  const base = ['model', raw ? 'data = data' : `sample.cov = S, sample.nobs = ${p.data?.kind === 'cov' ? p.data.n : 0}`, 'auto.fix.first = ' + (o.scale === 'marker' ? 'TRUE' : 'FALSE') + (o.scale === 'variance' ? ', std.lv = TRUE' : ''), 'auto.var = TRUE', 'fixed.x = FALSE'];
+  lines.push('', "model <- '", ...[...writeSyntax(m, o.scale).split('\n'), ...extra].map((l) => '  ' + l), "'", '');
+  const base = ['model', raw ? 'data = data' : `sample.cov = S, sample.nobs = ${p.data?.kind === 'cov' ? p.data.n : 0}`, 'auto.var = TRUE', 'fixed.x = FALSE'];
   const args = [...base];
   if (o.estimator === 'mlm') args.push('estimator = "MLM"');
   if (o.estimator === 'fiml') args.push('missing = "fiml"', 'int.ov.free = TRUE');
@@ -308,8 +333,8 @@ export function rScript(p: Project, m0: Model): string {
     lines.push('', '# Bootstrap intervals; they differ a little between programs because the random samples do', `set.seed(${o.seed})`, `boot <- lavaan(${b.join(',\n               ')})`, `parameterEstimates(boot, boot.ci.type = "bca.simple", level = ${o.ciLevel}, standardized = TRUE)`);
   }
   if (o.group && raw && m0.edges.some((e) => e.kind === 'load')) {
-    const cfa = writeSyntax(measurementPart(m0), true).split('\n').map((l) => '  ' + l);
-    lines.push('', `# Measurement invariance across ${o.group}`, "cfa.model <- '", ...cfa, "'", `inv <- function(equal) cfa(cfa.model, data = data, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, 'steps <- list(configural = inv(""), metric = inv("loadings"), scalar = inv(c("loadings", "intercepts")), strict = inv(c("loadings", "intercepts", "residuals")))', 'sapply(steps, fitMeasures, c("chisq", "df", "cfi", "rmsea", "srmr", "bic"))');
+    const cfa = writeSyntax(measurementPart(m0), 'marker').split('\n').map((l) => '  ' + l);
+    lines.push('', `# Measurement invariance across ${o.group}`, "cfa.model <- '", ...cfa, "'", `inv <- function(equal) cfa(cfa.model, data = data, auto.fix.first = FALSE, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, 'steps <- list(configural = inv(""), metric = inv("loadings"), scalar = inv(c("loadings", "intercepts")), strict = inv(c("loadings", "intercepts", "residuals")))', 'sapply(steps, fitMeasures, c("chisq", "df", "cfi", "rmsea", "srmr", "bic"))');
   }
   lines.push('', '# modindices(fit, sort. = TRUE, maximum.number = 15)', '');
   return lines.join('\n');

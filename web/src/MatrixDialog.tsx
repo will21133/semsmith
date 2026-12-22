@@ -14,6 +14,7 @@ export function MatrixDialog({ source, matrix, onClose, onDone }: { source: stri
     <Modal
       title={matrix.correlation ? L('Correlation matrix', '相关矩阵') : L('Covariance matrix', '协方差矩阵')}
       onClose={onClose}
+      sticky
       width={440}
       footer={
         <>

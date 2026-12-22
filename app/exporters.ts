@@ -132,7 +132,8 @@ export function writeDocx(blocks: Block[], lang: Lang): Buffer {
       const len = Array.from({ length: cols }, (_, c) => Math.max(3, ...b.rows.map((r) => Math.min(34, [...(r[c] ?? '')].reduce((n, ch) => n + (ch > '\u2fff' ? 2 : 1), 0)))) + 1.5);
       const need = len.map((n) => n * 100);
       const total = need.reduce((x, y) => x + y, 0);
-      const k = Math.min(1, 9070 / total);
+      // Up to half as wide again when there is room, so that columns do not touch
+      const k = Math.min(1.5, 9070 / total);
       const w = need.map((n) => Math.round(n * k));
       const line = (side: string) => `<w:${side} w:val="single" w:sz="8" w:space="0" w:color="222222"/>`;
       const isNum = Array.from({ length: cols }, (_, c) => c > 0 && b.rows.slice(1).every((r) => !r[c] || /^[−<>.\d[\s–]/.test(r[c])));
@@ -218,7 +219,7 @@ export function makeExport(p: Project, m: Model, kind: ExportKind, o: ExportInpu
   const stamp = L(lang, `Semsmith ${APP_VERSION}, ${today()}`, `Semsmith ${APP_VERSION}，${today()}`);
   switch (kind) {
     case 'docx': {
-      const blocks: Block[] = [{ kind: 'title', text: `${p.name}: ${m.name}` }, { kind: 'note', text: stamp }, { kind: 'p', text: reportText(p, m, o.result!, lang) }];
+      const blocks: Block[] = [{ kind: 'title', text: `${p.name}: ${m.name}` }, { kind: 'note', text: stamp }, ...reportText(p, m, o.result!, lang).split('\n\n').map((text) => ({ kind: 'p' as const, text }))];
       if (o.png) blocks.push({ kind: 'image', ...o.png }, { kind: 'note', text: L(lang, 'Standardised estimates. * p < .05, ** p < .01, *** p < .001. Dashed: p ≥ .05.', '标准化估计值。* p < .05，** p < .01，*** p < .001。虚线：p ≥ .05。') });
       for (const t of all) {
         blocks.push({ kind: 'h2', text: t.title });
@@ -226,13 +227,13 @@ export function makeExport(p: Project, m: Model, kind: ExportKind, o: ExportInpu
         blocks.push({ kind: 'table', rows: t.rows });
         if (t.note) blocks.push({ kind: 'note', text: t.note });
       }
-      blocks.push({ kind: 'h2', text: L(lang, 'Model syntax (lavaan)', '模型语法（lavaan）') }, { kind: 'p', text: writeSyntax(m, true) });
+      blocks.push({ kind: 'h2', text: L(lang, 'Model syntax (lavaan)', '模型语法（lavaan）') }, { kind: 'p', text: writeSyntax(m, p.options.scale) });
       return { fileName: `${base} ${L(lang, 'results', '结果')}.docx`, data: writeDocx(blocks, lang) };
     }
     case 'xlsx':
       return {
         fileName: `${base} ${L(lang, 'results', '结果')}.xlsx`,
-        data: writeXlsx([...all.map((t) => ({ name: t.title.replace(/:.*|：.*/, ''), rows: [...t.rows.map((r, i) => (i ? r.map(cell) : r)), ...(t.note ? [[], [t.note]] : [])] })), { name: L(lang, 'Report', '报告'), rows: [[L(lang, 'Report text', '报告文字')], [reportText(p, m, o.result!, lang)], [], [L(lang, 'Model syntax', '模型语法')], [writeSyntax(m, true)], [stamp]], widths: [110] }]),
+        data: writeXlsx([...all.map((t) => ({ name: t.sheet ?? t.title.replace(/:.*|：.*/, ''), rows: [...t.rows.map((r, i) => (i ? r.map(cell) : r)), ...(t.note ? [[], [t.note]] : [])] })), { name: L(lang, 'Report', '报告'), rows: [[L(lang, 'Report text', '报告文字')], [reportText(p, m, o.result!, lang)], [], [L(lang, 'Model syntax', '模型语法')], [writeSyntax(m, p.options.scale)], [stamp]], widths: [110] }]),
       };
     case 'report-txt':
       return { fileName: `${base} ${L(lang, 'report', '报告')}.txt`, data: `${reportText(p, m, o.result!, lang)}\n` };

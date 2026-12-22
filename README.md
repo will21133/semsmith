@@ -70,7 +70,7 @@ Then ask, for example:
 | Tool | What it does |
 |---|---|
 | `list_projects`, `create_project`, `get_project` | Projects, and every model as lavaan syntax |
-| `import_data`, `import_covariance`, `describe_data` | Excel, CSV, SPSS files; a matrix from a paper; descriptives, correlations, normality |
+| `import_data`, `import_covariance`, `describe_data`, `reverse_items` | Excel, CSV, SPSS files; a matrix from a paper; descriptives, correlations, normality; reverse-worded items |
 | `set_model`, `delete_model` | A model from lavaan syntax, drawn as a diagram |
 | `fit_model` | Estimates, fit indices and warnings (ML, robust ML, FIML, bootstrap) |
 | `effects` | Direct, indirect, specific and total effects with intervals |

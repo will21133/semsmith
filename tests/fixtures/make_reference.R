@@ -44,6 +44,10 @@ y4 ~~ y8
 y6 ~~ y8"
 out$democracy <- pack(sem(pdm, pd), pdm, "democracy", TRUE)
 
+# A path held at a value: the factor keeps its own scale
+pdf <- sub("ind60 + dem60", "ind60 + 0.5*dem60", pdm, fixed = TRUE)
+out$fixedpath <- pack(sem(pdf, pd), pdf, "democracy")
+
 # Incomplete data
 miss <- hs
 set.seed(11)

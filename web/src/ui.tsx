@@ -265,7 +265,7 @@ export function ColorInput({ value, auto, onChange }: { value: string | null; au
   );
 }
 
-export function Modal({ title, onClose, children, footer, width = 520, bodyClass = '' }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; bodyClass?: string }) {
+export function Modal({ title, onClose, children, footer, width = 520, bodyClass = '', sticky }: { /** A click beside the window does not close it */ sticky?: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; bodyClass?: string }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -274,7 +274,7 @@ export function Modal({ title, onClose, children, footer, width = 520, bodyClass
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
   return createPortal(
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="overlay" onMouseDown={(e) => !sticky && e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ width }} role="dialog" aria-modal="true" aria-label={title}>
         <header className="modal-head">
           <h2>{title}</h2>

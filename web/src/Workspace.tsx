@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Undo2, Redo2, Download, Plus, Search, Languages, Home as HomeIcon, Sparkles, Network, Table2, GitCompareArrows, Users, Database, Code2, X, FileUp, Circle } from 'lucide-react';
 import { emptyModel, newId, type Change, type Data, type Model, type Options, type Project } from '../../core/model.ts';
+import { suspectCodes } from '../../core/sample.ts';
 import { DEFAULT_DIAGRAM, diagramSvg, type DiagramOptions } from '../../core/diagram.ts';
 import type { Invariance } from '../../core/invariance.ts';
 import { api, fileBase64 } from './api.ts';
@@ -132,7 +133,14 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
   );
 
   const setData = (data: Data) => {
-    apply({ set: { data } }, L('Import data', '导入数据'));
+    // A project that has no name of its own yet takes that of the file
+    const own = /^(New project|新项目|新建项目)( \(?\d+\)?)?$/.test(p.name) ? { name: data.source.replace(/\.[^.]+$/, '').slice(0, 200) || p.name } : {};
+    apply({ set: { data, ...own } }, L('Import data', '导入数据'));
+    const sus = data.kind === 'raw' ? suspectCodes(data, data.columns.map((c) => c.name)) : [];
+    if (sus.length) {
+      setView('data');
+      return toast(L(`Check first: ${sus.map((x) => x.code).join(', ')} may be a code for missing values`, `请先检查：${sus.map((x) => x.code).join('、')} 可能是缺失值代码`), 'error');
+    }
     toast(data.kind === 'raw' ? L(`${data.columns[0]?.values.length} rows, ${data.columns.length} variables`, `${data.columns[0]?.values.length} 行，${data.columns.length} 个变量`) : L(`Covariance matrix of ${data.names.length} variables`, `${data.names.length} 个变量的协方差矩阵`));
     if (!p.models.some((x) => x.nodes.length)) setView('diagram');
   };
@@ -377,6 +385,7 @@ function ModelBar({ p, m, apply, pick, dialog }: { p: Project; m: Model | undefi
     const x = emptyModel(free(L('Model', '模型')));
     apply({ upsert: [x] }, L('New model', '新建模型'));
     pick(x.id);
+    setRenaming(x.id);
   };
   const copy = (x: Model) => {
     let name = `${x.name} ${L('copy', '副本')}`;

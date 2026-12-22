@@ -86,6 +86,8 @@ export function useFit(p: Project, m: Model | undefined): Fitted {
   const mk = m ? modelKey(m) : '';
   const ok = JSON.stringify(p.options);
   const key = useMemo(() => `${m?.id}|${mk}|${ok}`, [m?.id, mk, ok]);
+  // Finished results of this data set, so that going back to a model is instant
+  const seen = useRef<{ data: Data | null; done: Map<string, Result> }>({ data: null, done: new Map() });
   const latest = useRef(key);
   latest.current = key;
   useEffect(() => () => engine.current?.stop(), []);
@@ -97,6 +99,20 @@ export function useFit(p: Project, m: Model | undefined): Fitted {
       setProgress(null);
       return;
     }
+    if (seen.current.data !== p.data) seen.current = { data: p.data, done: new Map() };
+    const { done } = seen.current;
+    const old = done.get(key);
+    if (old) {
+      if (engine.current?.busy) engine.current.stop();
+      setSt({ key, result: { ...old, model: { id: m.id, name: m.name } }, error: null, done: true });
+      setRunning(false);
+      setProgress(null);
+      return;
+    }
+    const keep = (r: Result) => {
+      done.set(key, r);
+      if (done.size > 12) done.delete(done.keys().next().value!);
+    };
     const e = (engine.current ??= new Engine());
     // A running bootstrap for an older model is not worth waiting for
     if (e.busy) e.stop();
@@ -110,10 +126,14 @@ export function useFit(p: Project, m: Model | undefined): Fitted {
         if (!live()) return;
         const more = p.options.bootstrap > 0 && r.converged && p.data!.kind === 'raw';
         setSt({ key, result: r, error: null, done: !more });
+        if (!more) keep(r);
         if (more) {
           setProgress(0);
           const b = await e.fit(p.data, m, p.options, (n, of) => live() && setProgress(n / of));
-          if (live()) setSt({ key, result: b, error: null, done: true });
+          if (live()) {
+            keep(b);
+            setSt({ key, result: b, error: null, done: true });
+          }
         }
       } catch (err) {
         if (live()) setSt({ key, result: null, error: err as { message: string; zh?: string }, done: true });

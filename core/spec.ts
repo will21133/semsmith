@@ -52,6 +52,29 @@ export interface CompileOptions {
 
 const quote = (s: string) => s;
 
+/** What sets each factor's scale: an arrow held at 1 (the first to an observed variable, else the first), or a variance of 1. */
+export function scaling(m: Model, scale: Options['scale'] = 'marker'): { marker: Set<string>; unitVar: Set<string> } {
+  const directed = m.edges.filter((e) => e.kind !== 'cov');
+  const endo = endogenous(m);
+  const observed = new Set(m.nodes.filter((n) => n.kind === 'observed').map((n) => n.id));
+  const marker = new Set<string>();
+  const unitVar = new Set<string>();
+  for (const l of m.nodes) {
+    if (l.kind !== 'latent' || l.varFixed !== undefined) continue;
+    const out = directed.filter((e) => e.from === l.id);
+    // A fixed path to an outcome is a constraint, not a scale, as long as the factor has loadings
+    const loads = out.filter((e) => e.kind === 'load');
+    const pool = loads.length ? loads : out;
+    if (pool.some((e) => e.fixed !== undefined && e.fixed !== 0)) continue;
+    if (scale === 'variance' && !endo.has(l.id)) unitVar.add(l.id);
+    else {
+      const e = pool.find((x) => x.fixed === undefined && observed.has(x.to)) ?? pool.find((x) => x.fixed === undefined);
+      if (e) marker.add(e.id);
+    }
+  }
+  return { marker, unitVar };
+}
+
 export function compile(m: Model, o: CompileOptions = {}): Spec {
   const obs = m.nodes.filter((n) => n.kind === 'observed');
   const lat = m.nodes.filter((n) => n.kind === 'latent');
@@ -92,21 +115,7 @@ export function compile(m: Model, o: CompileOptions = {}): Spec {
     return parNames.length - 1;
   };
 
-  // The arrow that sets each factor's scale: the first one to an observed variable, else the first
-  const marker = new Set<string>();
-  const unitVar = new Set<string>();
-  for (const l of lat) {
-    if (l.varFixed !== undefined) continue;
-    const out = directed.filter((e) => e.from === l.id);
-    if (out.some((e) => e.fixed !== undefined && e.fixed !== 0)) continue;
-    if (o.scale === 'variance' && !endoIds.has(l.id)) unitVar.add(l.id);
-    else {
-      const loads = out.filter((e) => e.kind === 'load');
-      const pool = loads.length ? loads : out;
-      const e = pool.find((x) => obs.some((v) => v.id === x.to)) ?? pool[0];
-      marker.add(e.id);
-    }
-  }
+  const { marker, unitVar } = scaling(m, o.scale);
 
   for (let g = 0; g < G; g++) {
     const suffix = G > 1 ? ` [${o.groups![g]}]` : '';

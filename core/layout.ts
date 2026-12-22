@@ -61,7 +61,7 @@ export function layout(m: Model): Node[] {
   let up = false;
   cols.forEach((c, r) => {
     const widest = side(r) === 'row' ? Math.max(0, ...c.map((n) => (items.get(n.id)?.length ?? 0) * (boxW + 10))) : 0;
-    x += r === 0 ? (c.some((n) => items.get(n.id)) ? 200 + boxW / 2 + 10 : 80) : stagger(r) && stagger(r - 1) ? 236 : Math.max(230, before + Math.max(widest / 2, 66) + (widest && before > 70 ? 34 : 84));
+    x += r === 0 ? (c.some((n) => items.get(n.id)) ? 218 + boxW / 2 + 10 : 80) : stagger(r) && stagger(r - 1) ? 236 : Math.max(250, before + Math.max(widest / 2, 66) + (widest && before > 70 ? 34 : 84));
     before = Math.max(66, widest / 2);
     let y = (H - heights[r]) / 2;
     const skipped = skippedAt(r);
@@ -81,7 +81,7 @@ export function layout(m: Model): Node[] {
         its.forEach((id, j) => pos.set(id, { x: x + (j - (its.length - 1) / 2) * (boxW + 10), y: ny + (above ? -88 : 88) }));
       } else {
         pos.set(n.id, { x, y: cy });
-        const dx = (side(r) === 'right' ? 1 : -1) * (130 + boxW / 2 + 26);
+        const dx = (side(r) === 'right' ? 1 : -1) * (130 + boxW / 2 + 44);
         its.forEach((id, j) => pos.set(id, { x: x + dx, y: cy + (j - (its.length - 1) / 2) * ROW }));
       }
       y += h;

@@ -36,7 +36,7 @@ ab := a * b`;
   assert.equal(compile(m).q, compile(parseSyntax(writeSyntax(m))).q);
   // Price and Trust covary automatically
   assert.equal(autoCovariances(m).length, 1);
-  assert.match(writeSyntax(m, true), /Trust ~~ Price|Price ~~ Trust/);
+  assert.match(writeSyntax(m, 'marker'), /Trust ~~ Price|Price ~~ Trust/);
   const moved = { ...m, nodes: m.nodes.map((n) => (n.name === 'Trust' ? { ...n, x: 999 } : n)) };
   const again = parseSyntax(writeSyntax(m) + '\nLoyal ~ Quality', moved);
   assert.equal(again.nodes.find((n) => n.name === 'Trust')!.x, 999);
@@ -184,4 +184,49 @@ test('report text and tables use journal style; exports are valid files; the R s
   assert.match(R, /chain := a1\*d\*b2/);
   // Unusable solutions are not written up
   assert.match(reportText(p, m, { ...r, converged: false }, 'en'), /no usable solution/);
+});
+
+test('user test 2: names with spaces, loops, poor fit, tables and arrangement', async () => {
+  const src = '"Perceived Value" =~ "PV 1" + PV2 + PV3\nTrust =~ T1 + T2 + T3\nTrust ~ a*"Perceived Value"';
+  const m = parseSyntax(src);
+  assert.deepEqual(m.nodes.map((n) => n.name).slice(0, 2), ['Perceived Value', 'PV 1']);
+  assert.equal(writeSyntax(m), src);
+  assert.throws(() => parseSyntax('Trust ~ Perceived Value'), /Put a name with spaces in double quotes/);
+  assert.throws(() => parseSyntax('"Perceived Value" ~ x:z'), /"?x:z/);
+  const ex = exampleProject('en');
+  const s = rScript({ ...ex, data: { ...(ex.data as any), columns: [{ name: 'PV 1', values: [1, 2] }] } }, m);
+  assert.match(s, /names\(data\)\[names\(data\) == "PV 1"\] <- "PV_1"/);
+  assert.match(s, /Perceived_Value =~ 1\*PV_1 \+ PV2/);
+  assert.match(s, /Trust ~ a\*Perceived_Value/);
+  // A label on a loading that is held at 1 is replaced by its value for lavaan
+  assert.match(writeSyntax(parseSyntax('F =~ k*x1 + x2 + x3\ny ~ a*F\nz := a*k'), 'marker'), /z := a\*1$/);
+
+  // The arrangement stays automatic until something is moved by hand
+  let d = E.addFactor({ ...m, nodes: [], edges: [] }, 'A', ['a1', 'a2', 'a3']).m;
+  for (const f of ['B', 'C']) d = E.addFactor(d, f, [1, 2, 3].map((k) => f.toLowerCase() + k)).m;
+  const id = (n: string) => d.nodes.find((x) => x.name === n)!.id;
+  d = E.connect(d, id('A'), id('B'), 'path')!;
+  d = E.connect(d, id('B'), id('C'), 'path')!;
+  d = E.connect(d, id('A'), id('C'), 'path')!;
+  const at = (n: string) => d.nodes.find((x) => x.name === n)!;
+  assert.ok(at('A').x < at('B').x && at('B').x < at('C').x);
+  assert.ok(Math.abs(at('B').y - (at('A').y + at('C').y) / 2) > 40, 'the direct path does not run through the mediator');
+  d = { ...d, nodes: d.nodes.map((n) => (n.name === 'A' ? { ...n, x: n.x + 30 } : n)) };
+  const before = at('B').x;
+  d = E.connect(d, id('a1'), id('b1'), 'cov')!;
+  assert.equal(at('B').x, before);
+
+  // Effects table: one block for each pair, routes named
+  const p = exampleProject('en');
+  const r = analyze(p, p.models[0]);
+  const t = tables(r, 'en').find((x) => x.sheet === 'Effects')!;
+  assert.equal(t.rows[1][1], 'Total');
+  assert.ok(t.rows.some((x) => /via /.test(x[1])));
+  assert.ok(reportText(p, p.models[0], r, 'en').split('\n\n').length >= 3);
+  assert.match(reportText(p, p.models[0], r, 'en'), /\(unstandardised; /);
+  // A feedback loop is pointed out
+  const pm = p.models[0];
+  const reg = pm.edges.find((e) => e.kind === 'reg')!;
+  const loop = analyze(p, { ...pm, defined: [], edges: [...pm.edges.filter((e) => e.kind === 'load' || e.id === reg.id), { id: 'back', kind: 'reg', from: reg.to, to: reg.from, fixed: 0.1 }] });
+  assert.ok(loop.notes.some((n) => n.code === 'loop'), JSON.stringify(loop.notes));
 });

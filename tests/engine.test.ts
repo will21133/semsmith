@@ -44,6 +44,7 @@ const cases: [string, Partial<Options>][] = [
   ['cfa_stdlv', { scale: 'variance' }],
   ['second', {}],
   ['democracy', {}],
+  ['fixedpath', {}],
   ['listwise', {}],
   ['fiml', { estimator: 'fiml' }],
   ['mediation', {}],

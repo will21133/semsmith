@@ -1,18 +1,25 @@
 // lavaan model syntax ↔ path diagram.
-import { UserError, newId, type Defined, type Edge, type Model, type Node, endogenous } from './model.ts';
-import { autoCovariances } from './spec.ts';
+import { UserError, newId, type Defined, type Edge, type Model, type Node, type Options, endogenous } from './model.ts';
+import { autoCovariances, scaling } from './spec.ts';
 import { layout } from './layout.ts';
 import { parseExpr } from './expr.ts';
 
-const NAME = /^[\p{L}_.][\p{L}\p{N}_.]*$/u;
+export const NAME = /^[\p{L}_.][\p{L}\p{N}_.]*$/u;
 
-/** Read lavaan syntax. Positions, ids and notes of `prev` are kept for variables and arrows that still exist. */
+/** Read lavaan syntax. Names with spaces or signs are written in double quotes, which lavaan itself does not allow. Positions, ids and notes of `prev` are kept for variables and arrows that still exist. */
 export function parseSyntax(text: string, prev?: Model): Model {
+  // Quoted names travel through the parser as plain ones
+  const quoted: string[] = [];
+  const real = (s: string) => s.replace(/__q(\d+)__/g, (_, k) => quoted[Number(k)]);
+  const source = text.replace(/[“”]/g, '"').replace(/"([^"\n]+)"/g, (_, s: string) => `__q${quoted.push(s.trim()) - 1}__`);
   const err = (line: string, en: string, zh: string): never => {
-    throw new UserError(`${en} (in “${line.trim()}”)`, `${zh}（在“${line.trim()}”）`);
+    const at = line.trim().replace(/__q(\d+)__/g, (_, k) => `"${quoted[Number(k)]}"`);
+    // Two words where one name belongs
+    const two = /not a valid variable name/.test(en) && /[\p{L}\p{N}] +[\p{L}\p{N}]/u.test(en.slice(0, en.indexOf('”')));
+    throw new UserError(`${real(en)}${two ? '. Put a name with spaces in double quotes' : ''} (in “${at}”)`, `${real(zh)}${two ? '。带空格的名称请放在双引号里' : ''}（在“${at}”）`);
   };
   // Join lines that end with or start with an operator, as lavaan does
-  const raw = text
+  const raw = source
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .map((l) => l.replace(/[#!].*$/, ''))
@@ -39,7 +46,7 @@ export function parseSyntax(text: string, prev?: Model): Model {
     if (name === '1' || name === '0') return err(line, 'Intercepts (~ 1) are not written in Semsmith; they are estimated automatically when needed', '不需要写截距（~ 1），需要时会自动估计');
     if (name.includes(':')) return err(line, `Interactions (${name}) are not supported in the syntax. Add a product column to the data and use that`, `语法里不支持交互项（${name}）。请先在数据中加入乘积列再使用`);
     if (!NAME.test(name)) return err(line, `“${name}” is not a valid variable name`, `“${name}”不是有效的变量名`);
-    const t: Term = { name };
+    const t: Term = { name: real(name) };
     for (const p of parts) {
       if (p === 'NA') t.free = true;
       else if (/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(p)) t.fixed = Number(p);
@@ -79,8 +86,9 @@ export function parseSyntax(text: string, prev?: Model): Model {
       const op = m[2];
       const left = splitTop(m[1], '+').map((x) => x.trim());
       const right = splitTop(m[3], '+').map((x) => term(x.trim(), line));
-      for (const l of left) {
-        if (!NAME.test(l)) err(line, `“${l}” is not a valid variable name`, `“${l}”不是有效的变量名`);
+      for (const word of left) {
+        if (!NAME.test(word)) err(line, `“${word}” is not a valid variable name`, `“${word}”不是有效的变量名`);
+        const l = real(word);
         see(l);
         if (op === '=~') latents.add(l);
         for (const t of right) {
@@ -151,9 +159,19 @@ function splitTop(s: string, ch: string): string[] {
   return [...out, cur];
 }
 
-/** The model as lavaan syntax. Automatic covariances can be written out so that lavaan fits exactly the same model. */
-export function writeSyntax(m: Model, explicit = false): string {
+/** The model as lavaan syntax. With `explicit`, automatic covariances and the scale of each factor are written out, so that lavaan() fits exactly the same model. */
+export function writeSyntax(m0: Model, explicit?: Options['scale']): string {
+  const q = (s: string) => (NAME.test(s) ? s : `"${s}"`);
+  let m: Model = { ...m0, nodes: m0.nodes.map((n) => ({ ...n, name: q(n.name) })) };
+  if (explicit) {
+    const { marker, unitVar } = scaling(m, explicit);
+    m = { ...m, nodes: m.nodes.map((n) => (unitVar.has(n.id) ? { ...n, varFixed: 1 } : n)), edges: m.edges.map((e) => (marker.has(e.id) ? { ...e, fixed: 1 } : e)) };
+  }
   const name = new Map(m.nodes.map((n) => [n.id, n.name]));
+  // A fixed arrow cannot carry a label in lavaan: its value takes the label's place in the defined parameters
+  const freeLabels = new Set(m.edges.filter((e) => e.fixed === undefined).map((e) => e.label));
+  const held = new Map(m.edges.filter((e) => e.fixed !== undefined && e.label && !freeLabels.has(e.label)).map((e) => [e.label!, e.fixed!]));
+  const plug = (s: string) => s.replace(/[\p{L}_.][\p{L}\p{N}_.]*/gu, (w) => (held.has(w) ? (held.get(w)! < 0 ? `(${held.get(w)})` : String(held.get(w))) : w));
   const mod = (x: { fixed?: number; label?: string }) => (x.fixed !== undefined ? `${x.fixed}*` : x.label ? `${x.label}*` : '');
   const lines: string[] = [];
   for (const l of m.nodes.filter((n) => n.kind === 'latent')) {
@@ -167,7 +185,7 @@ export function writeSyntax(m: Model, explicit = false): string {
   for (const n of m.nodes) if (n.varFixed !== undefined || n.varLabel) lines.push(`${n.name} ~~ ${mod({ fixed: n.varFixed, label: n.varLabel })}${n.name}`);
   for (const e of m.edges) if (e.kind === 'cov') lines.push(`${name.get(e.from)} ~~ ${mod(e)}${name.get(e.to)}`);
   if (explicit) for (const [a, b] of autoCovariances(m)) lines.push(`${name.get(a)} ~~ ${name.get(b)}`);
-  for (const d of m.defined) lines.push(`${d.name} := ${d.expr}`);
+  for (const d of m.defined) lines.push(`${d.name} := ${plug(d.expr)}`);
   return lines.join('\n');
 }
 

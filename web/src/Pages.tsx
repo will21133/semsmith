@@ -109,7 +109,9 @@ export function ResultsPage({ ctx }: { ctx: Ctx }) {
             <Copy size={13} />
           </button>
         </header>
-        <p>{text}</p>
+        {text.split('\n\n').map((x, i) => (
+          <p key={i}>{x}</p>
+        ))}
       </section>
       {list.map((x) => (
         <TableView key={x.title} x={x} />
@@ -476,6 +478,16 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
       {d.kind === 'cov' && (
         <div className="table-wrap">
           <table className="table resid">
+            <thead>
+              <tr>
+                <th>{L('Covariances', '协方差')}</th>
+                {d.names.map((b) => (
+                  <th key={b} className="num">
+                    {b}
+                  </th>
+                ))}
+              </tr>
+            </thead>
             <tbody>
               {d.names.map((a, i) => (
                 <tr key={a}>
@@ -552,12 +564,19 @@ function ReverseDialog({ ctx, name, min, max, onClose }: { ctx: Ctx; name: strin
 
 // ---------- Syntax ----------
 
+const drafts = new Map<string, string>();
+
 export function SyntaxPage({ ctx }: { ctx: Ctx }) {
   const { p, m, change } = ctx;
   const [mode, setMode] = useState<'lavaan' | 'r'>('lavaan');
   const current = writeSyntax(m!);
-  const [text, setText] = useState(current);
+  const [text, setText] = useState(drafts.get(m!.id) ?? current);
   const [err, setErr] = useState('');
+  // Typed but not applied: kept while other pages are open
+  useEffect(() => {
+    if (text !== current) drafts.set(m!.id, text);
+    else drafts.delete(m!.id);
+  }, [text, current, m]);
   const seen = useRef(current);
   // Follow changes made in the diagram unless there are unsaved edits here
   useEffect(() => {
@@ -621,6 +640,14 @@ export function SyntaxPage({ ctx }: { ctx: Ctx }) {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (e.preventDefault(), run());
               }}
             />
+            {text !== current && !err && (
+              <p className="small">
+                {L('Not applied to the model yet.', '还没有应用到模型。')}{' '}
+                <button type="button" className="link" onClick={() => setText(current)}>
+                  {L('Discard', '放弃修改')}
+                </button>
+              </p>
+            )}
             {err && <p className="error">{err}</p>}
           </div>
           <table className="table syntax-help">

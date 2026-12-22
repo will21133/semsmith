@@ -95,19 +95,13 @@ export function Canvas(p: CanvasProps) {
 
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    // Text being typed in the side panel belongs to what is selected now: save it before the selection moves
+    (document.activeElement as HTMLElement | null)?.blur?.();
     const w = toWorld(e.clientX, e.clientY);
     const target = (e.target as Element).closest('[data-node],[data-edge],[data-handle]') as HTMLElement | null;
     const id = target?.dataset.node ?? target?.dataset.handle;
     svg.current!.setPointerCapture(e.pointerId);
-    if (tool === 'factor') {
-      const name = E.uniqueName(model, L('Factor', '因子'));
-      const r = E.addFactor(model, name, []);
-      p.change(E.updateNode(r.m, r.id, (n) => ({ ...n, x: Math.round(w.x), y: Math.round(w.y) })), L('Add factor', '添加潜变量'));
-      p.select(new Set([r.id]));
-      p.setTool('select');
-      setRenaming(r.id);
-      return;
-    }
+    if (tool === 'factor') return;
     if (id && (target?.dataset.handle || tool === 'path' || tool === 'cov')) {
       setLink({ from: id, x: w.x, y: w.y, cov: tool === 'cov' || e.altKey });
       return;
@@ -164,6 +158,15 @@ export function Canvas(p: CanvasProps) {
   };
   const up = (e: React.PointerEvent) => {
     const w = toWorld(e.clientX, e.clientY);
+    if (tool === 'factor') {
+      const name = E.uniqueName(model, L('Factor', '因子'));
+      const r = E.addFactor(model, name, []);
+      p.change(E.updateNode(r.m, r.id, (n) => ({ ...n, x: Math.round(w.x), y: Math.round(w.y) })), L('Add factor', '添加潜变量'));
+      p.select(new Set([r.id]));
+      p.setTool('select');
+      setRenaming(r.id);
+      return;
+    }
     if (link) {
       const to = nodeAt(w.x, w.y);
       if (to && to.id !== link.from) {
@@ -171,6 +174,7 @@ export function Canvas(p: CanvasProps) {
         if (next) {
           p.change(next, link.cov ? L('Add covariance', '添加协方差') : L('Add path', '添加路径'));
           p.select(new Set([next.edges[next.edges.length - 1].id]));
+          if (next.nodes !== model.nodes) requestAnimationFrame(() => fitRef.current());
         }
       }
       setLink(null);
@@ -193,7 +197,7 @@ export function Canvas(p: CanvasProps) {
     const name = v.trim();
     if (rn && name && name !== rn.name) {
       if (model.nodes.some((n) => n.name === name && n.id !== rn.id)) return setRenaming(null);
-      p.change(E.updateNode(model, rn.id, (n) => ({ ...n, name: name.slice(0, 200) })), L('Rename', '重命名'));
+      p.change(E.updateNode(model, rn.id, (n) => ({ ...n, name: name.replace(/"/g, '').slice(0, 200) })), L('Rename', '重命名'));
     }
     setRenaming(null);
   };
@@ -238,8 +242,10 @@ export function Canvas(p: CanvasProps) {
         onPointerUp={up}
         onPointerLeave={() => setHover(null)}
         onDoubleClick={(e) => {
-          const id = ((e.target as Element).closest('[data-node]') as HTMLElement | null)?.dataset.node;
-          if (id && nodes.get(id)?.kind === 'latent') setRenaming(id);
+          // The pointer is captured by the drawing, so look the factor up by position
+          const w = toWorld(e.clientX, e.clientY);
+          const n = nodeAt(w.x, w.y);
+          if (n?.kind === 'latent') setRenaming(n.id);
         }}
         onDragOver={(e) => {
           if (!e.dataTransfer.types.includes('application/x-semsmith-vars')) return;
@@ -289,6 +295,7 @@ export function Canvas(p: CanvasProps) {
           {box && <rect className="marquee" x={Math.min(box.x0, box.x1)} y={Math.min(box.y0, box.y1)} width={Math.abs(box.x1 - box.x0)} height={Math.abs(box.y1 - box.y0)} />}
         </g>
       </svg>
+      {model.nodes.length > 1 && selected.size < 2 && <p className="canvas-hint">{L('Shift-click or Shift-drag: select several · Double-click a factor: rename · Drag the background: move the view', '按住 Shift 点击或拖动：多选 · 双击潜变量：重命名 · 拖动空白处：移动视图')}</p>}
       {rn && (
         <input
           className="input rename"
