@@ -6,7 +6,8 @@ import type { Estimate, Result } from '../../core/results.ts';
 import { num, num1, pText, verdicts } from '../../core/report.ts';
 import type { Options } from '../../core/model.ts';
 import { errText, L } from './i18n.ts';
-import { Check, NumberInput, Section, Segmented, Select, TextInput } from './ui.tsx';
+import { NAME } from '../../core/syntax.ts';
+import { Check, NumberInput, Section, Segmented, Select, TextInput, toast } from './ui.tsx';
 import type { Ctx } from './Workspace.tsx';
 import * as E from './edit.ts';
 
@@ -190,7 +191,11 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
         <label className="row">
           <span className="row-label">{L('Label', '标签')}</span>
           <span className="row-control">
-            <TextInput value={edge?.label ?? ''} placeholder={L('e.g. a', '例如 a')} onChange={(v) => set({ label: v.trim().replace(/[^\p{L}\p{N}_.]/gu, '') })} />
+            <TextInput value={edge?.label ?? ''} placeholder={L('e.g. a', '例如 a')} onChange={(v) => {
+                const x = v.trim().replace(/[^\p{L}\p{N}_.]/gu, '');
+                if (x && !NAME.test(x)) return toast(L('A label must start with a letter, for example a or path1.', '标签必须以字母开头，例如 a 或 path1。'), 'error');
+                set({ label: x });
+              }} />
           </span>
         </label>
         <p className="small muted">{L('Arrows with the same label are held equal. Labels are also used in defined parameters.', '标签相同的箭头设为相等；标签也用于自定义参数。')}</p>
@@ -253,6 +258,14 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
   return (
     <aside className="inspector">
       {/* The key gives every object its own fields: text typed for one never lands on another */}
+      {fit.error && (one || selected.size > 1) && (
+        <ul className="notes" style={{ margin: '10px 14px 0' }}>
+          <li className="error">
+            <OctagonAlert size={14} />
+            <span>{errText(fit.error)}</span>
+          </li>
+        </ul>
+      )}
       <div key={one ?? 'none'}>{body}</div>
       <EstimationSettings ctx={ctx} />
       <Section title={L('Defined parameters', '自定义参数')} open={m.defined.length > 0}>
@@ -295,7 +308,7 @@ export function EstimationSettings({ ctx }: { ctx: Ctx }) {
   const o = p.options;
   const raw = p.data?.kind === 'raw';
   return (
-    <Section title={L('Estimation', '估计方法')}>
+    <Section title={L('Estimation (all models)', '估计方法（所有模型）')}>
       <label className="row">
         <span className="row-label">{L('Method', '方法')}</span>
         <span className="row-control">
@@ -306,7 +319,7 @@ export function EstimationSettings({ ctx }: { ctx: Ctx }) {
               ...(raw
                 ? [
                     { value: 'mlm' as const, label: L('Robust ML (non-normal data)', '稳健 ML（非正态数据）') },
-                    { value: 'fiml' as const, label: L('FIML (missing values)', 'FIML（有缺失值）') },
+                    { value: 'fiml' as const, label: L('FIML (missing data)', 'FIML（有缺失）') },
                   ]
                 : []),
             ]}

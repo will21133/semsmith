@@ -45,6 +45,7 @@ export function parseSyntax(text: string, prev?: Model): Model {
     const name = parts.pop()!;
     if (name === '1' || name === '0') return err(line, 'Intercepts (~ 1) are not written in Semsmith; they are estimated automatically when needed', '不需要写截距（~ 1），需要时会自动估计');
     if (name.includes(':')) return err(line, `Interactions (${name}) are not supported in the syntax. Add a product column to the data and use that`, `语法里不支持交互项（${name}）。请先在数据中加入乘积列再使用`);
+    if (!name) return err(line, 'Something is missing here: a sign such as + or * must be followed by a variable', '这里缺少内容：+ 或 * 后面需要写变量');
     if (!NAME.test(name)) return err(line, `“${name}” is not a valid variable name`, `“${name}”不是有效的变量名`);
     const t: Term = { name: real(name) };
     for (const p of parts) {

@@ -86,7 +86,7 @@ export function scene(m: Model, r: Result | null, o: DiagramOptions): Scene {
   if (r && o.r2)
     for (const n of nodes) {
       const v = r.r2.find((x) => x.name === n.name);
-      if (v && !ind.has(n.id)) n.sub = `R² = ${coef(v.r2, o.digits)}`;
+      if (v && !ind.has(n.id)) n.sub = `R² = ${coef(v.r2, o.digits).replace(/^(−?)0\./, '$1.')}`;
     }
   const byEdge = new Map<string, Estimate>();
   const byPair = new Map<string, Estimate>();
@@ -99,7 +99,8 @@ export function scene(m: Model, r: Result | null, o: DiagramOptions): Scene {
     if (e && o.show !== 'none') {
       const v = o.show === 'std' ? e.std : e.est;
       if (v === null) return {};
-      return { label: coef(v, o.digits) + (o.stars && e.free ? starsOf(e.p) : ''), ns: e.free && e.p !== null && e.p >= 0.05 };
+      // Standardised values are written like correlations: .36
+      return { label: (o.show === 'std' && Math.abs(v) < 1 ? coef(v, o.digits).replace(/^(−?)0\./, '$1.') : coef(v, o.digits)) + (o.stars && e.free ? starsOf(e.p) : ''), ns: e.free && e.p !== null && e.p >= 0.05 };
     }
     if (x?.fixed !== undefined) return { label: String(x.fixed) };
     if (x?.label) return { label: x.label };

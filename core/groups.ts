@@ -16,6 +16,8 @@ export interface GroupPath {
   dChisq: number;
   dDf: number;
   p: number | null;
+  /** With three or more groups: which of them differ (p adjusted after Holm) */
+  pairs?: { a: number; b: number; dChisq: number; p: number }[];
 }
 export interface PathComparison {
   group: string;
@@ -70,6 +72,21 @@ export function comparePaths(p: Pick<Project, 'data' | 'options'>, m: Model, gro
       ...(one ? diff(one.f) : { dChisq: NaN, dDf: 0, p: null }),
     };
   });
+  if (labels.length > 2 && labels.length <= 6)
+    for (const x of list) {
+      if (x.p === null || x.p >= 0.05) continue;
+      const pairs: { a: number; b: number; dChisq: number; p: number }[] = [];
+      for (let a = 0; a < labels.length; a++)
+        for (let b = a + 1; b < labels.length; b++) {
+          const one = run({ equal, equalPaths: [], equalPair: { edge: x.edge, groups: [a, b] } });
+          const d = one ? diff(one.f) : null;
+          if (d?.p !== null && d) pairs.push({ a, b, dChisq: d.dChisq, p: d.p });
+        }
+      // Holm: the smallest p is multiplied by the number of tests, the next by one less …
+      let top = 0;
+      [...pairs].sort((q, r2) => q.p - r2.p).forEach((q, k) => (q.p = top = Math.min(1, Math.max(top, q.p * (pairs.length - k)))));
+      x.pairs = pairs;
+    }
   const metric = loose && { dCfi: (free.f.cfi ?? 1) - (loose.f.cfi ?? 1), dRmsea: (free.f.rmsea ?? 0) - (loose.f.rmsea ?? 0) };
   return {
     group,

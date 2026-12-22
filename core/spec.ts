@@ -48,6 +48,8 @@ export interface CompileOptions {
   equal?: ('loadings' | 'intercepts' | 'residuals')[];
   /** Structural paths held equal across groups: all, or these edges */
   equalPaths?: true | string[];
+  /** One path held equal between two groups only */
+  equalPair?: { edge: string; groups: [number, number] };
   /** Items whose loading or intercept may still differ between groups (partial invariance) */
   exempt?: { loadings?: string[]; intercepts?: string[] };
 }
@@ -118,6 +120,8 @@ export function compile(m: Model, o: CompileOptions = {}): Spec {
   };
 
   const { marker, unitVar } = scaling(m, o.scale);
+  // Arrows with one label are one parameter: a constraint on one of them holds for all
+  const same = (id: string, e: { id: string; label?: string }) => id === e.id || (!!e.label && m.edges.some((x) => x.id === id && x.label === e.label));
 
   for (let g = 0; g < G; g++) {
     const suffix = G > 1 ? ` [${o.groups![g]}]` : '';
@@ -132,7 +136,7 @@ export function compile(m: Model, o: CompileOptions = {}): Spec {
       const b = idx.get(e.to)!;
       const isLoad = e.kind === 'load' && nodes[a].kind === 'latent';
       const fixed = e.fixed ?? (marker.has(e.id) ? 1 : undefined);
-      add('A', b, a, isLoad ? '=~' : '~', isLoad ? names[a] : names[b], isLoad ? names[b] : names[a], { fixed, label: fixed === undefined ? e.label : undefined, edge: e.id, eq: isLoad ? equal.has('loadings') && !o.exempt?.loadings?.includes(names[b]) : o.equalPaths === true || !!o.equalPaths?.includes(e.id) });
+      add('A', b, a, isLoad ? '=~' : '~', isLoad ? names[a] : names[b], isLoad ? names[b] : names[a], { fixed, label: fixed === undefined ? e.label : undefined, edge: e.id, eq: isLoad ? equal.has('loadings') && !o.exempt?.loadings?.includes(names[b]) : o.equalPaths === true || !!o.equalPaths?.some((x) => same(x, e)) || (!!o.equalPair && same(o.equalPair.edge, e) && o.equalPair.groups.includes(g)) });
     }
     nodes.forEach((n, i) => {
       const fixed = n.varFixed ?? (unitVar.has(n.id) && !(g > 0 && equal.has('loadings')) ? 1 : undefined);

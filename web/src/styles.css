@@ -1743,3 +1743,10 @@ tr:hover .icon-btn.hover,
 .rows-view { max-height: 420px; overflow: auto; }
 .rows-view thead th { position: sticky; top: 0; background: var(--panel); }
 .table tr.left-out td { text-decoration: line-through; color: var(--faint); }
+
+/* What was typed must not look like a hint */
+.input, .select { color: var(--text); }
+.input::placeholder { color: var(--faint); opacity: 1; }
+
+.table td.edited { background: #fdf4dd; }
+.cell-edit { width: 70px; height: 22px; text-align: right; }

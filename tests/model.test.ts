@@ -172,7 +172,7 @@ test('report text and tables use journal style; exports are valid files; the R s
   assert.ok(tables(r, 'en').length >= 8);
   const svg = diagramSvg(m, r, DEFAULT_DIAGRAM);
   assert.ok(svg.startsWith('<svg') && !/NaN|undefined/.test(svg));
-  assert.match(svg, /0\.55\*\*\*/);
+  assert.match(svg, />\.55\*\*\*/);
   const docx = makeExport(p, m, 'docx', { lang: 'en', result: r, png: { data: Buffer.from('89504e47', 'hex'), w: 800, h: 300 } });
   const z = new ZipReader(docx.data as Buffer, 'docx');
   assert.match(z.text('word/document.xml')!, /Composite reliability/);

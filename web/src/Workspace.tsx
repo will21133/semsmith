@@ -9,12 +9,12 @@ import type { Invariance } from '../../core/invariance.ts';
 import type { PathComparison } from '../../core/groups.ts';
 import { api, fileBase64 } from './api.ts';
 import { errText, getLang, L, setLang, t, useLang } from './i18n.ts';
-import { Confirm, Menu, Modal, toast } from './ui.tsx';
+import { clearToasts, Confirm, Menu, Modal, toast } from './ui.tsx';
 import { useProject, useProjectState, type ProjectState } from './state.ts';
 import { AIDialog, Logo, savedToast } from './dialogs.tsx';
 import { Canvas, type Tool } from './Canvas.tsx';
 import { Inspector } from './Inspector.tsx';
-import { modelKey, useFit, type Fitted } from './analysis.ts';
+import { Engine, modelKey, useFit, type Fitted } from './analysis.ts';
 import { ComparePage, DataPage, GroupsPage, ResultsPage, SyntaxPage } from './Pages.tsx';
 import { MatrixDialog, type PendingMatrix } from './MatrixDialog.tsx';
 import * as E from './edit.ts';
@@ -76,8 +76,18 @@ async function toPng(svg: string, scale = 3): Promise<{ data: string; w: number;
 function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
   useProject(s);
   const p = s.project;
-  const [view, setView] = useState<View>(() => (p.data ? 'diagram' : 'data'));
-  const [mid, setMid] = useState<string | null>(null);
+  // Page and model survive a reload
+  const where = useMemo((): { view?: View; mid?: string } => { try { return JSON.parse(sessionStorage.getItem(`where:${s.id}`) ?? '{}'); } catch { return {}; } }, [s.id]);
+  const [view, setView] = useState<View>(() => (p.data ? (where.view ?? 'diagram') : 'data'));
+  const [mid, setMid] = useState<string | null>(where.mid ?? null);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(`where:${s.id}`, JSON.stringify({ view, mid }));
+    } catch {
+      /* not important */
+    }
+    clearToasts();
+  }, [s.id, view, mid]);
   const [tool, setTool] = useState<Tool>('select');
   const [selected, select] = useState<Set<string>>(new Set());
   const [diagram, setDiagramState] = useState<DiagramOptions>(savedDiagram);
@@ -129,12 +139,23 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
         if (kind === 'png') return savedToast(await api.saveImage({ fileName: `${p.name} ${m.name}`, png: (await toPng(svg)).data }));
         if (['docx', 'xlsx', 'report-txt'].includes(kind) && (!fit.result || fit.running)) return toast(fit.running ? L('Wait for the calculation to finish.', '请等计算完成。') : L('There are no results to export yet.', '还没有可导出的结果。'), 'error');
         const png = kind === 'docx' && m.nodes.length ? await toPng(svg) : undefined;
-        savedToast(await api.export(s.id, { kind, lang: getLang(), model: m.id, result: fit.result ?? undefined, invariance: byGroup?.v, paths: byGroup?.paths, diagram, png }));
+        // A grouping variable was chosen: its comparisons belong in the report, also when the Groups page was not opened
+        let g = byGroup;
+        const group = p.options.group;
+        if (['docx', 'xlsx'].includes(kind) && group && p.data?.kind === 'raw') {
+          const e = new Engine();
+          const none = () => undefined;
+          const v = g?.v ?? (m.edges.some((x) => x.kind === 'load') ? await e.invariance(p.data, m, p.options, group).catch(none) : undefined);
+          const paths = g?.paths ?? (m.edges.some((x) => x.kind === 'reg' && x.fixed === undefined) ? await e.paths(p.data, m, p.options, group).catch(none) : undefined);
+          e.stop();
+          g = { key: groupKey, data: p.data, v, paths };
+        }
+        savedToast(await api.export(s.id, { kind, lang: getLang(), model: m.id, result: fit.result ?? undefined, invariance: g?.v, paths: g?.paths, diagram, png }));
       } catch (e) {
         toast(errText(e), 'error');
       }
     },
-    [s.id, m, fit, diagram, p.name, byGroup],
+    [s.id, m, fit, diagram, p.name, p.options, p.data, byGroup, groupKey],
   );
 
   const setData = (data: Data) => {
@@ -224,7 +245,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
     { id: 'diagram', label: L('Diagram', '路径图'), icon: <Network size={14} /> },
     { id: 'results', label: L('Results', '结果'), icon: <Table2 size={14} /> },
     { id: 'compare', label: L('Compare models', '模型比较'), icon: <GitCompareArrows size={14} /> },
-    { id: 'groups', label: L('Groups', '多组不变性'), icon: <Users size={14} /> },
+    { id: 'groups', label: L('Groups', '多组比较'), icon: <Users size={14} /> },
     { id: 'data', label: L('Data', '数据'), icon: <Database size={14} /> },
     { id: 'syntax', label: L('Syntax', '语法'), icon: <Code2 size={14} /> },
   ];

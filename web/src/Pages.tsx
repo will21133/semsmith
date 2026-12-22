@@ -3,11 +3,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Copy, Download, OctagonAlert } from 'lucide-react';
 import type { Model, Options, RawData } from '../../core/model.ts';
 import { describe, mardia, type Describe, type Result } from '../../core/results.ts';
-import { invarianceTable, invarianceText, meansTable, pathsTable, pathsText, num, num1, pText, reportText, rScript, tables, type Table } from '../../core/report.ts';
-import { chisqDifference, type Invariance } from '../../core/invariance.ts';
+import { compareTable, compareText, invarianceTable, invarianceText, meansTable, pathsTable, pathsText, num, num1, pText, reportText, rScript, tables, type Table } from '../../core/report.ts';
+import type { Invariance } from '../../core/invariance.ts';
 import type { PathComparison } from '../../core/groups.ts';
-import { nesting } from '../../core/compare.ts';
-import { makeSample, numericColumn, reverseColumn, rowFilter, suspectCodes, unusualRows } from '../../core/sample.ts';
+import { compareModels } from '../../core/compare.ts';
+import { makeSample, numericColumn, editValue, oddValues, reverseColumn, rowFilter, suspectCodes, unusualRows } from '../../core/sample.ts';
 import { parseSyntax, writeSyntax } from '../../core/syntax.ts';
 import { errText, getLang, L, t } from './i18n.ts';
 import { Check, Modal, NumberInput, Segmented, Select, TextInput, toast } from './ui.tsx';
@@ -201,8 +201,10 @@ export function ComparePage({ ctx }: { ctx: Ctx }) {
   useEffect(() => () => engine.current?.stop(), []);
   if (models.length < 2) return <Empty text={L('Comparing needs two or more models. In the Diagram view, use the ▾ next to the model name to duplicate it, then change the copy.', '比较需要两个以上的模型。在“路径图”里点模型名旁边的 ▾ 复制一份，再修改副本。')} />;
   const b = models.find((m) => m.id === base) ?? models[0];
-  const br = rows.get(b.id)?.r;
-  const good = (r?: Result) => r && r.converged && !r.notes.some((n) => n.level === 'error');
+  const lang = getLang();
+  const ready = models.every((m) => rows.has(m.id));
+  const list = compareModels([b, ...models.filter((m) => m !== b)].map((model) => ({ model, r: rows.get(model.id)?.r ?? null })));
+  const text = ready ? compareText(list, lang) : '';
   return (
     <div className="page">
       <div className="page-head">
@@ -212,57 +214,21 @@ export function ComparePage({ ctx }: { ctx: Ctx }) {
           {L('Compared with', '对照模型')} <Select value={b.id} options={models.map((m) => ({ value: m.id, label: m.name }))} onChange={setBase} />
         </label>
       </div>
-      <div className="table-wrap">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>{L('Model', '模型')}</th>
-              {['χ²', 'df', 'CFI', 'TLI', 'RMSEA', 'SRMR', 'AIC', 'BIC', 'Δχ²', 'Δdf', 'p', 'ΔCFI', 'ΔAIC'].map((h) => (
-                <th key={h} className="num">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {models.map((m) => {
-              const x = rows.get(m.id);
-              if (!x) return <tr key={m.id}><td>{m.name}</td><td colSpan={13} className="muted">…</td></tr>;
-              if (x.err || !x.r) return <tr key={m.id}><td>{m.name}</td><td colSpan={13} className="error">{x.err}</td></tr>;
-              if (!good(x.r)) return <tr key={m.id}><td>{m.name}</td><td colSpan={13} className="error">{L('No usable solution', '没有可用的解')}</td></tr>;
-              const f = x.r.fit;
-              const s = f.scaled;
-              const nest = nesting(b, m);
-              const same = br && good(br) && x.r.n === br.n && nest !== 'different-variables';
-              const d = m.id !== b.id && same && nest !== 'unclear' ? chisqDifference(br!.fit, f) : null;
-              const other = m.id !== b.id && same;
-              const cfi = s ? s.cfi : f.cfi;
-              const bc = br ? (br.fit.scaled ? br.fit.scaled.cfi : br.fit.cfi) : null;
-              return (
-                <tr key={m.id} className={m.id === b.id ? 'base-row' : ''}>
-                  <td>{m.name}</td>
-                  <td className="num">{num(s ? s.chisq : f.chisq, 2)}</td>
-                  <td className="num">{f.df}</td>
-                  <td className="num">{num1(cfi, 3)}</td>
-                  <td className="num">{num1(s ? s.tli : f.tli, 3)}</td>
-                  <td className="num">{num1(s ? s.rmsea : f.rmsea, 3)}</td>
-                  <td className="num">{num1(f.srmr, 3)}</td>
-                  <td className="num">{num(f.aic, 1)}</td>
-                  <td className="num">{num(f.bic, 1)}</td>
-                  <td className="num">{d && d.dDf ? num(d.dChisq, 2) : ''}</td>
-                  <td className="num">{d && d.dDf ? d.dDf : ''}</td>
-                  <td className="num">{d && d.dDf ? pText(d.p) : ''}</td>
-                  <td className="num">{other && cfi !== null && bc !== null ? num1(cfi - bc, 3) : ''}</td>
-                  <td className="num">{other ? num(f.aic - br!.fit.aic, 1) : m.id !== b.id ? L('not comparable', '不可比') : ''}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <p className="muted small">
-        {L('Δχ² is shown when one model contains all parameters of the other (nested). p < .05: the model with fewer degrees of freedom fits better. For models that are not nested, compare AIC and BIC (lower is better). Models with the same variables and degrees of freedom can fit equally well; then theory has to decide.', '只有当一个模型包含另一个模型的全部参数（嵌套）时才显示 Δχ²。p < .05 说明自由度较小的模型拟合更好。不嵌套的模型比较 AIC 和 BIC（越小越好）。变量和自由度都相同的模型可能拟合一样好，这时要靠理论判断。')}
-      </p>
+      {!ready && <p className="muted">{L('Calculating…', '计算中……')}</p>}
+      {text && (
+        <section className="report-text">
+          <header>
+            <h3>{L('What this means', '结论')}</h3>
+            <button type="button" className="icon-btn" title={t('copy')} aria-label={t('copy')} onClick={() => copyText(text)}>
+              <Copy size={13} />
+            </button>
+          </header>
+          <p>{text}</p>
+        </section>
+      )}
+      {ready && <TableView x={compareTable(list, lang)} />}
+      {ready && models.filter((m) => rows.get(m.id)?.err).map((m) => <p key={m.id} className="error">{m.name}: {rows.get(m.id)!.err}</p>)}
+      <p className="muted small">{L('The table also goes into the Word and Excel files.', '这个表格也会出现在导出的 Word 和 Excel 文件里。')}</p>
     </div>
   );
 }
@@ -277,81 +243,93 @@ export function GroupsPage({ ctx, value, paths, onResult }: { ctx: Ctx; value: I
   useEffect(() => () => engine.current?.stop(), []);
   const cols = useMemo(() => {
     if (p.data?.kind !== 'raw') return [];
+    // Questionnaire items of any model, also when their reversed copy is used, do not define groups
+    const items = new Set(p.models.flatMap((x) => x.nodes.map((n) => n.name)));
+    for (const c of p.data.columns) if (c.reverse) (items.add(c.name), items.add(c.reverse.of));
     return p.data.columns
-      .map((c) => ({ name: c.name, n: new Set(c.values.filter((v) => v !== null).map(String)).size, used: m!.nodes.some((x) => x.name === c.name) }))
+      .map((c) => ({ name: c.name, n: new Set(c.values.filter((v) => v !== null).map(String)).size, used: items.has(c.name) }))
       .filter((c) => c.n >= 2 && c.n <= 10 && !c.used);
-  }, [p.data, m]);
+  }, [p.data, p.models]);
   const g = cols.some((c) => c.name === p.options.group) ? p.options.group! : '';
-  const run = async (group: string, what: 'inv' | 'paths') => {
-    if (!group || !m) return;
-    setBusy(what);
-    setErr('');
-    try {
-      const e = (engine.current ??= new Engine());
-      onResult(what === 'inv' ? { v: await e.invariance(p.data, m, p.options, group) } : { paths: await e.paths(p.data, m, p.options, group) });
-    } catch (e) {
-      setErr(errText(e));
-    } finally {
-      setBusy('');
-    }
-  };
-  if (p.data?.kind !== 'raw') return <Empty text={L('Comparing groups needs raw data.', '多组比较需要原始数据。')} />;
   const measured = m!.edges.some((e) => e.kind === 'load');
   const hasPaths = m!.edges.some((e) => e.kind === 'reg' && e.fixed === undefined);
+  // Both comparisons follow the model, the data and the options by themselves
+  const need = g ? (measured && !value ? 'inv' : hasPaths && !paths ? 'paths' : '') : '';
+  const failed = useRef('');
+  const state = `${need}|${g}|${JSON.stringify([m!.nodes.length, m!.edges, p.options])}`;
+  useEffect(() => {
+    if (!need || !m || failed.current === state) return setBusy('');
+    let live = true;
+    setBusy(need);
+    setErr('');
+    const e = (engine.current ??= new Engine());
+    (need === 'inv' ? e.invariance(p.data, m, p.options, g).then((v) => ({ v })) : e.paths(p.data, m, p.options, g).then((x) => ({ paths: x })))
+      .then(
+        (x) => live && onResult(x),
+        (x) => {
+          if (!live) return;
+          failed.current = state;
+          setErr(errText(x));
+        },
+      )
+      .finally(() => live && setBusy(''));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, p.data]);
+  const levels = useMemo(() => {
+    const c = p.data?.kind === 'raw' && g ? p.data.columns.find((x) => x.name === g) : undefined;
+    return c ? [...new Set(c.values.filter((v) => v !== null && v !== '').map(String))].map((v) => c.labels?.[v] ?? v).slice(0, 10) : [];
+  }, [p.data, g]);
+  if (p.data?.kind !== 'raw') return <Empty text={L('Comparing groups needs raw data.', '多组比较需要原始数据。')} />;
   const lang = getLang();
   return (
     <div className="page">
       <div className="page-head">
         <h2>{L('Compare groups', '多组比较')}</h2>
       </div>
-      <p className="muted small">{L('Measurement invariance: do the items measure the same thing in every group? Four models are fitted, each stricter than the last. Compare factor means between groups only if scalar invariance holds.', '各组的题目测的是同一个东西吗？依次拟合四个越来越严格的模型。请使用测量模型（CFA）。只有强不变性（截距相等）成立时，才能比较各组的潜变量均值。')}</p>
+      <p className="muted small">{L('Measurement invariance: do the items measure the same thing in every group? Four models are fitted, each stricter than the last. Compare factor means between groups only if scalar invariance holds.', '各组的题目测的是同一个东西吗？依次拟合四个越来越严格的模型。只有强不变性（截距相等）成立时，才能比较各组的潜变量均值。')}</p>
       <div className="query-bar">
         <label className="inline-field">
           {L('Groups', '分组变量')}
-          <Select value={g} options={[{ value: '', label: L('Choose…', '请选择……') }, ...cols.map((c) => ({ value: c.name, label: `${c.name} (${c.n})` }))]} onChange={(v) => setOptions({ group: v || undefined })} />
+          <Select value={g} options={[{ value: '', label: L('Choose…', '请选择……') }, ...cols.map((c) => ({ value: c.name, label: `${c.name} (${c.n})` }))]} onChange={(v) => setOptions({ group: v || undefined, refGroup: undefined })} />
         </label>
-        <button type="button" className="btn small primary" disabled={!g || !!busy || !measured} onClick={() => run(g, 'inv')}>
-          {busy === 'inv' ? L('Calculating…', '计算中……') : L('Test invariance', '检验不变性')}
-        </button>
-        <button type="button" className="btn small primary" disabled={!g || !!busy || !hasPaths} title={hasPaths ? '' : L('This model has no paths between variables yet', '这个模型还没有变量之间的路径')} onClick={() => run(g, 'paths')}>
-          {busy === 'paths' ? L('Calculating…', '计算中……') : L('Compare the paths', '比较路径')}
-        </button>
+        {levels.length > 1 && (
+          <label className="inline-field" title={L('Factor means of the other groups are given relative to this one', '其他组的潜变量均值以这一组为参照')}>
+            {L('Reference group', '参照组')}
+            <Select value={levels.includes(p.options.refGroup ?? '') ? p.options.refGroup! : (value?.groups[0].value ?? paths?.groups[0].value ?? levels[0])} options={levels.map((v) => ({ value: v, label: v }))} onChange={(v) => setOptions({ refGroup: v })} />
+          </label>
+        )}
+        {busy && <span className="muted small">{L('Calculating…', '计算中……')}</span>}
       </div>
       {!measured && <p className="muted small">{L('This model has no factors, so only its paths can be compared.', '这个模型没有潜变量，只能比较路径。')}</p>}
       {err && <p className="error">{err}</p>}
-      {value && value.group === g && (
+      {((value && value.group === g) || (paths && paths.group === g)) && (
         <>
-          <section className="report-text">
-            <header>
-              <h3>{L('What this means', '结论')}</h3>
-              <button type="button" className="icon-btn" title={t('copy')} aria-label={t('copy')} onClick={() => copyText(invarianceText(value, lang))}>
-                <Copy size={13} />
-              </button>
-            </header>
-            <p>{invarianceText(value, lang)}</p>
-          </section>
-          <TableView x={invarianceTable(value, lang)} mark={(_, c) => (c === L('no', '否') ? 'low' : '')} />
-          {value.dropped > 0 && <p className="muted small">{L(`${value.dropped} rows with missing values were left out.`, `有 ${value.dropped} 行因缺失值未纳入。`)}</p>}
-          {meansTable(value, lang) && <TableView x={meansTable(value, lang)!} />}
-        </>
-      )}
-      {paths && paths.group === g && (
-        <>
-          <section className="report-text">
-            <header>
-              <h3>{L('Do the paths differ?', '各组的路径是否不同？')}</h3>
-              <button type="button" className="icon-btn" title={t('copy')} aria-label={t('copy')} onClick={() => copyText(pathsText(paths, lang))}>
-                <Copy size={13} />
-              </button>
-            </header>
-            <p>{pathsText(paths, lang)}</p>
-          </section>
-          <TableView x={pathsTable(paths, lang)} mark={(_, c) => (c === L('yes', '是') ? 'low' : '')} />
+          {value && value.group === g && <Reading title={L('Do the items measure the same in every group?', '各组的题目测的是同一件事吗？')} text={invarianceText(value, lang)} />}
+          {paths && paths.group === g && <Reading title={L('Do the paths differ?', '各组的路径是否不同？')} text={pathsText(paths, lang)} />}
+          {value && value.group === g && <TableView x={invarianceTable(value, lang)} mark={(_, c) => (c === L('no', '否') ? 'low' : '')} />}
+          {value && value.group === g && value.dropped > 0 && <p className="muted small">{L(`${value.dropped} rows with missing values were left out.`, `有 ${value.dropped} 行因缺失值未纳入。`)}</p>}
+          {value && value.group === g && meansTable(value, lang) && <TableView x={meansTable(value, lang)!} />}
+          {paths && paths.group === g && <TableView x={pathsTable(paths, lang)} mark={(_, c) => (c === L('yes', '是') ? 'low' : '')} />}
+          <p className="muted small">{L('These results also go into the Word and Excel files.', '这些结果也会出现在导出的 Word 和 Excel 文件里。')}</p>
         </>
       )}
     </div>
   );
 }
+const Reading = ({ title, text }: { title: string; text: string }) => (
+  <section className="report-text">
+    <header>
+      <h3>{title}</h3>
+      <button type="button" className="icon-btn" title={t('copy')} aria-label={t('copy')} onClick={() => copyText(text)}>
+        <Copy size={13} />
+      </button>
+    </header>
+    <p>{text}</p>
+  </section>
+);
 
 // ---------- Data ----------
 
@@ -397,13 +375,15 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
       </div>
     );
   const codes = d.kind === 'raw' ? suspectCodes(d) : [];
+  const known = new Set(codes.map((x) => x.code));
+  const odd = d.kind === 'raw' ? oddValues(d).filter((q) => !known.has(q.value)) : [];
   const text = d.kind === 'raw' ? d.columns.filter((c) => new Set(c.values.map(String)).size <= 30) : [];
   const fc = d.kind === 'raw' && p.options.filter ? d.columns.find((c) => c.name === p.options.filter!.column) : undefined;
   return (
     <div className="page">
       <div className="page-head">
         <h2>{d.source || L('Data', '数据')}</h2>
-        <span className="muted">{d.kind === 'raw' ? L(`${d.columns[0]?.values.length} rows, ${d.columns.length} variables`, `${d.columns[0]?.values.length} 行，${d.columns.length} 个变量`) : L(`covariance matrix, N = ${d.n}`, `协方差矩阵，N = ${d.n}`)}</span>
+        <span className="muted">{d.kind === 'raw' ? L(`${d.columns[0]?.values.length} rows${p.options.omit?.length ? ` (${p.options.omit.length} left out)` : ''}, ${d.columns.length} variables`, `${d.columns[0]?.values.length} 行${p.options.omit?.length ? `（已剔除 ${p.options.omit.length} 行）` : ''}，${d.columns.length} 个变量`) : L(`covariance matrix, N = ${d.n}`, `协方差矩阵，N = ${d.n}`)}</span>
         <span className="spacer" />
         <button type="button" className="btn small" onClick={importFile}>
           {L('Replace the data', '更换数据')}
@@ -447,6 +427,21 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
                   </button>
                 </span>
               </li>
+            </ul>
+          )}
+          {odd.length > 0 && (
+            <ul className="notes" style={{ maxWidth: 860 }}>
+              {odd.slice(0, 8).map((q) => (
+                <li key={`${q.column},${q.row}`} className="warn">
+                  <AlertTriangle size={14} />
+                  <span>
+                    {L(`${q.column} is ${q.value} in row ${q.row + 1}; all other values lie between ${q.low} and ${q.high}. A typing error?`, `${q.column} 在第 ${q.row + 1} 行为 ${q.value}，其他值都在 ${q.low} 到 ${q.high} 之间。是录入错误吗？`)}{' '}
+                    <button type="button" className="btn small" onClick={() => apply({ set: { data: editValue(d as RawData, q.row, q.column, null) } }, L('Correct a value', '更正数值'))}>
+                      {L('Set to missing', '设为缺失')}
+                    </button>
+                  </span>
+                </li>
+              ))}
             </ul>
           )}
           <div className="table-wrap">
@@ -529,6 +524,30 @@ export function DataPage({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** A value that can be corrected with a double click; empty means missing. */
+function EditCell({ value, missing, title, edited, locked, onChange }: { value: string | number | null; missing: boolean; title?: string; edited: boolean; locked: boolean; onChange: (v: string | number | null) => void }) {
+  const [on, setOn] = useState(false);
+  const save = (s: string) => {
+    setOn(false);
+    const t2 = s.trim();
+    const n = Number(t2.replace(',', '.'));
+    const v = t2 === '' ? null : Number.isFinite(n) ? n : typeof value === 'number' ? undefined : t2;
+    if (v === undefined) return toast(L('This column holds numbers.', '这一列是数字。'), 'error');
+    if (v !== value) onChange(v);
+  };
+  if (on)
+    return (
+      <td className="num">
+        <input className="input cell-edit" autoFocus defaultValue={value === null ? '' : String(value)} onFocus={(e) => e.target.select()} onBlur={(e) => save(e.target.value)} onKeyDown={(e) => (e.key === 'Enter' ? (e.target as HTMLInputElement).blur() : e.key === 'Escape' && setOn(false))} />
+      </td>
+    );
+  return (
+    <td className={`num${missing ? ' muted' : ''}${edited ? ' edited' : ''}`} title={edited ? L('Corrected by hand', '手工更正过') : title} onDoubleClick={() => !locked && setOn(true)}>
+      {value === null ? '' : String(value)}
+    </td>
+  );
+}
+
 const PAGE = 50;
 /** The data themselves, to look something up. */
 function Rows({ ctx }: { ctx: Ctx }) {
@@ -546,6 +565,7 @@ function Rows({ ctx }: { ctx: Ctx }) {
         <button type="button" className="link small" onClick={() => setAt(at === null ? 0 : null)}>
           {at === null ? L('Show', '显示') : L('Hide', '隐藏')}
         </button>
+        {at !== null && <span className="muted small">{L('Double-click a value to correct it', '双击数值可以更正')}</span>}
         {at !== null && n > PAGE && (
           <span className="small">
             <button type="button" className="btn small" disabled={at === 0} onClick={() => setAt(at - PAGE)}>
@@ -576,9 +596,7 @@ function Rows({ ctx }: { ctx: Ctx }) {
                 <tr key={i} className={omit.has(i) ? 'left-out' : ''}>
                   <th>{i + 1}</th>
                   {d.columns.map((c) => (
-                    <td key={c.name} className={`num${miss.has(c.values[i]) ? ' muted' : ''}`} title={c.labels?.[String(c.values[i])]}>
-                      {c.values[i] === null ? '' : String(c.values[i])}
-                    </td>
+                    <EditCell key={c.name} value={c.values[i]} missing={miss.has(c.values[i])} title={c.labels?.[String(c.values[i])]} edited={!!d.edits?.some((e) => e.row === i && e.column === c.name)} locked={!!c.reverse} onChange={(v) => ctx.apply({ set: { data: editValue(d, i, c.name, v) } }, L('Correct a value', '更正数值'))} />
                   ))}
                 </tr>
               ))}
@@ -805,7 +823,7 @@ export function SyntaxPage({ ctx }: { ctx: Ctx }) {
                 ['Y ~ a*X', L('Label a path; same label = equal', '给路径加标签；标签相同即相等')],
                 ['T1 ~~ 0*T1', L('Fix a value', '固定为某个值')],
                 ['ab := a*b', L('A parameter defined from labels', '由标签定义的参数')],
-                ['# …', L('Comment', '注释')],
+                ['# …', L('Comment; read but not kept', '注释；会被忽略，不保留')],
               ].map(([a, b]) => (
                 <tr key={a}>
                   <td>

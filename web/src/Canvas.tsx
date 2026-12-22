@@ -6,6 +6,7 @@ import { scene, type DiagramOptions, type EdgeShape, type NodeShape } from '../.
 import { textWidth } from '../../core/layout.ts';
 import type { Result } from '../../core/results.ts';
 import { L } from './i18n.ts';
+import { toast } from './ui.tsx';
 import * as E from './edit.ts';
 
 export type Tool = 'select' | 'path' | 'cov' | 'factor';
@@ -60,7 +61,9 @@ export function Canvas(p: CanvasProps) {
     return null;
   };
 
+  const own = useRef(false);
   const fitView = () => {
+    own.current = false;
     const el = svg.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
@@ -72,6 +75,13 @@ export function Canvas(p: CanvasProps) {
   const fitRef = useRef(fitView);
   fitRef.current = fitView;
   useLayoutEffect(() => fitRef.current(), [p.fitKey, model.id]);
+  const told = useRef(false);
+  // Follow the window until the person zooms or moves the view
+  useEffect(() => {
+    const o = new ResizeObserver(() => !own.current && fitRef.current());
+    o.observe(svg.current!);
+    return () => o.disconnect();
+  }, []);
   const zoom = (f: number, cx?: number, cy?: number) =>
     setView((v) => {
       const r = svg.current!.getBoundingClientRect();
@@ -85,6 +95,7 @@ export function Canvas(p: CanvasProps) {
     const el = svg.current!;
     const f = (e: WheelEvent) => {
       e.preventDefault();
+      own.current = true;
       const r = el.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
       else setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
@@ -144,7 +155,7 @@ export function Canvas(p: CanvasProps) {
     const d = drag.current;
     if (!d) return setHover(nodeAt(w.x, w.y)?.id ?? null);
     if (d.kind === 'pan') {
-      if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 3) d.moved = true;
+      if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 3) d.moved = own.current = true;
       setView((v) => ({ ...v, x: d.ox + e.clientX - d.sx, y: d.oy + e.clientY - d.sy }));
     } else if (d.kind === 'box') setBox({ x0: d.sx, y0: d.sy, x1: w.x, y1: w.y });
     else {
@@ -174,7 +185,11 @@ export function Canvas(p: CanvasProps) {
         if (next) {
           p.change(next, link.cov ? L('Add covariance', '添加协方差') : L('Add path', '添加路径'));
           p.select(new Set([next.edges[next.edges.length - 1].id]));
-          if (next.nodes !== model.nodes) requestAnimationFrame(() => fitRef.current());
+          if (next.nodes !== model.nodes) {
+            requestAnimationFrame(() => fitRef.current());
+            if (!told.current) toast(L('Arranged again so that every path can be seen. Move something by hand and the arrangement stays as it is.', '已重新排列，让每条路径都看得见。手动移动任意图形后，排列就不再自动改变。'));
+            told.current = true;
+          }
         }
       }
       setLink(null);
@@ -222,10 +237,10 @@ export function Canvas(p: CanvasProps) {
         <button type="button" className="tool" title={L('Arrange automatically', '自动排列')} aria-label={L('Arrange automatically', '自动排列')} onClick={() => (p.change(E.arrange(model), L('Arrange', '自动排列')), requestAnimationFrame(() => fitRef.current()))}>
           <LayoutGrid size={15} />
         </button>
-        <button type="button" className="tool" title={L('Zoom out', '缩小')} aria-label={L('Zoom out', '缩小')} onClick={() => zoom(1 / 1.2)}>
+        <button type="button" className="tool" title={L('Zoom out', '缩小')} aria-label={L('Zoom out', '缩小')} onClick={() => ((own.current = true), zoom(1 / 1.2))}>
           <ZoomOut size={15} />
         </button>
-        <button type="button" className="tool" title={L('Zoom in', '放大')} aria-label={L('Zoom in', '放大')} onClick={() => zoom(1.2)}>
+        <button type="button" className="tool" title={L('Zoom in', '放大')} aria-label={L('Zoom in', '放大')} onClick={() => ((own.current = true), zoom(1.2))}>
           <ZoomIn size={15} />
         </button>
         <button type="button" className="tool" title={L('Fit to window', '适应窗口')} aria-label={L('Fit to window', '适应窗口')} onClick={fitView}>

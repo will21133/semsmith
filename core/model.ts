@@ -1,7 +1,7 @@
 // Project format of Semsmith (.semsmith, JSON) and the changes that can be applied to it.
 import { z } from 'zod';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.1.1';
 export const FILE_EXT = '.semsmith';
 
 /** An error whose message is meant for the user (English and Chinese). */
@@ -33,6 +33,8 @@ const rawDataSchema = z.object({
   columns: z.array(columnSchema).max(2000),
   /** Numbers that mean "missing" (e.g. -99, 999). */
   missingCodes: z.array(z.number()).max(20).default([]),
+  /** Single values corrected by hand; the columns already hold the new value */
+  edits: z.array(z.object({ row: z.number().int().min(0), column: z.string(), from: z.union([z.number(), z.string(), z.null()]), to: z.union([z.number(), z.string(), z.null()]) })).max(5000).optional(),
 });
 const covDataSchema = z.object({
   kind: z.literal('cov'),
@@ -107,6 +109,8 @@ export const optionsSchema = z.object({
   omit: z.array(z.number().int().min(0)).max(1000).optional(),
   /** Column that defines groups for the invariance test. */
   group: z.string().optional(),
+  /** Group the others are compared with */
+  refGroup: z.string().optional(),
 });
 export type Options = z.infer<typeof optionsSchema>;
 
@@ -138,7 +142,10 @@ export function repairModel(m: Model): Model {
   const nodes = m.nodes.filter((n) => !seen.has(n.id) && seen.add(n.id));
   const eseen = new Set<string>();
   const edges = m.edges.filter((e) => seen.has(e.from) && seen.has(e.to) && e.from !== e.to && !eseen.has(e.id) && eseen.add(e.id));
-  return nodes.length === m.nodes.length && edges.length === m.edges.length ? m : { ...m, nodes, edges };
+  // A label that starts with a digit cannot be written as syntax
+  const odd = edges.some((e) => e.label && /^\d/.test(e.label));
+  const fixed = odd ? edges.map((e) => (e.label && /^\d/.test(e.label) ? { ...e, label: `p${e.label}` } : e)) : edges;
+  return nodes.length === m.nodes.length && edges.length === m.edges.length && !odd ? m : { ...m, nodes, edges: fixed };
 }
 
 const badCov = (d: CovData) => d.cov.length !== d.names.length || d.cov.some((r) => r.length !== d.names.length);

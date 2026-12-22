@@ -11,9 +11,9 @@ import { chisqDifference, invariance } from '../core/invariance.ts';
 import { comparePaths } from '../core/groups.ts';
 import { compile } from '../core/spec.ts';
 import { chol, fromRows } from '../core/linalg.ts';
-import { nesting } from '../core/compare.ts';
-import { makeSample, numericColumn, reverseColumn, rowFilter, suspectCodes, unusualRows } from '../core/sample.ts';
-import { reportText, tables, verdicts, invarianceText, pathsText, type Table } from '../core/report.ts';
+import { compareModels, nesting } from '../core/compare.ts';
+import { makeSample, numericColumn, reverseColumn, rowFilter, editValue, oddValues, suspectCodes, unusualRows } from '../core/sample.ts';
+import { compareText, reportText, tables, verdicts, invarianceText, pathsText, type Table } from '../core/report.ts';
 import { Store } from '../app/store.ts';
 import { DATA_EXT, importData } from '../app/importers.ts';
 import { makeExport, EXPORT_KINDS } from '../app/exporters.ts';
@@ -333,7 +333,30 @@ Only summary statistics are returned, never the rows of the data.`,
         const far = unusualRows(d, num, p.options);
         extra = { ...extra, unusual_rows: far.length ? { rows: far.slice(0, 20).map((x) => ({ row: x.row + 1, d2: r3(x.d2, 1), p: rp(x.p) })), advice: 'Ask the person to check these rows. Leave out (leave_out_rows in fit_model) only for a stated reason.' } : 'none with p < .001' };
       }
-      return { rows: rows.length, ...(p.options.filter ? { filter: p.options.filter } : {}), ...(p.options.omit?.length ? { left_out_rows: p.options.omit.map((i) => i + 1) } : {}), numeric: stats, ...(text.length ? { text } : {}), ...extra };
+      const odd = oddValues(d).filter((q) => !vars || vars.includes(q.column));
+      return { rows: rows.length, ...(odd.length ? { values_far_from_all_others: odd.slice(0, 20).map((q) => ({ variable: q.column, row: q.row + 1, value: q.value, others_between: [q.low, q.high] })), advice_on_values: 'Probably typing errors. Ask the person, then correct_values.' } : {}), ...(p.options.filter ? { filter: p.options.filter } : {}), ...(p.options.omit?.length ? { left_out_rows: p.options.omit.map((i) => i + 1) } : {}), numeric: stats, ...(text.length ? { text } : {}), ...extra };
+    }),
+  );
+
+  server.registerTool(
+    'correct_values',
+    {
+      description: 'Correct single values of the data, for example a typing error such as 55 on a scale from 1 to 7: give the right value, or null for missing. Corrections are recorded in the project, the report and the R script. Only with values the person has confirmed.',
+      inputSchema: { project, values: z.array(z.object({ row: z.number().int().min(1).describe('Row of the data, from 1, header not counted'), variable: z.string(), value: z.union([z.number(), z.string(), z.null()]) })).min(1).max(200) },
+    },
+    wrap(({ project, values }: { project: string; values: { row: number; variable: string; value: number | string | null }[] }) => {
+      const { id, p } = open(project);
+      if (p.data?.kind !== 'raw') throw new UserError('Only raw data can be corrected.');
+      let d = p.data;
+      const n = d.columns[0]?.values.length ?? 0;
+      const all = variables(p);
+      for (const v of values) {
+        if (!all.includes(v.variable)) throw new UserError(`No variable “${v.variable}”.${close(v.variable, all).length ? ` Did you mean ${close(v.variable, all).join(', ')}?` : ''}`);
+        if (v.row > n) throw new UserError(`There is no row ${v.row}: the data has ${n} rows.`);
+        d = editValue(d, v.row - 1, v.variable, v.value);
+      }
+      store.change(id, { set: { data: d } });
+      return { corrected: values.length, corrections_in_the_project: d.edits?.length ?? 0 };
     }),
   );
 
@@ -536,6 +559,7 @@ Only summary statistics are returned, never the rows of the data.`,
         ...(p.options.estimator === 'mlm' ? { chisq_is: 'Satorra–Bentler scaled; differences use the scaled difference test (2001)' } : {}),
         ...(failed.length ? { not_estimated: failed } : {}),
         models: rs.map(({ m, r }) => ({ model: m.name, usable: usable(r), n: r.n, chisq: r3(r.fit.scaled?.chisq ?? r.fit.chisq), df: r.fit.df, p: rp(r.fit.scaled?.p ?? r.fit.p), cfi: r3(r.fit.scaled?.cfi ?? r.fit.cfi), tli: r3(r.fit.scaled?.tli ?? r.fit.tli), rmsea: r3(r.fit.scaled?.rmsea ?? r.fit.rmsea), srmr: r3(r.fit.srmr), aic: r3(r.fit.aic, 1), bic: r3(r.fit.bic, 1) })),
+        reading: compareText(compareModels(rs.map(({ m, r }) => ({ model: m, r }))), 'en'),
         [`compared_with_${base.m.name}`]: rs.slice(1).map(({ m, r }) => {
           const nest = nesting(base.m, m);
           if (nest === 'different-variables') return { model: m.name, note: 'Different observed variables: χ², AIC and BIC cannot be compared.' };

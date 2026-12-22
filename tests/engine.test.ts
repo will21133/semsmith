@@ -183,3 +183,27 @@ test('same results as lavaan: paths between groups, and distances of unusual row
   const less = analyze({ data: data(ref.cfa.data), options: optionsSchema.parse({ omit: [far[0].row, far[1].row] }) }, parseSyntax(ref.cfa.syntax));
   assert.equal(less.n, 299);
 });
+
+test('three groups: which of them differ, and another reference group', async () => {
+  const { comparePaths } = await import('../core/groups.ts');
+  const d = data('holzinger');
+  // A third group in which the path from visual to speed is reversed
+  const n = d.columns[0].values.length;
+  const grp = Array.from({ length: n }, (_, i) => ['A', 'B', 'C'][i % 3]);
+  const v1 = d.columns.find((c) => c.name === 'x1')!.values as number[];
+  const cols = d.columns.map((c) => (['x7', 'x8', 'x9'].includes(c.name) ? { ...c, values: (c.values as number[]).map((x, i) => x + (grp[i] === 'C' ? -0.9 : 0.6) * (v1[i] - 5)) } : c));
+  const x = { ...d, columns: [...cols, { name: 'grp', values: grp }] } as RawData;
+  const m = parseSyntax('visual =~ x1 + x2 + x3\nspeed =~ x7 + x8 + x9\nspeed ~ visual');
+  const v = comparePaths({ data: x, options: optionsSchema.parse({}) }, m, 'grp');
+  const p = v.paths[0].pairs!;
+  assert.equal(p.length, 3);
+  const at = (a: string, b: string) => p.find((q) => [v.groups[q.a].value, v.groups[q.b].value].sort().join('') === a + b)!.p;
+  assert.ok(at('A', 'B') > 0.05 && at('A', 'C') < 0.01 && at('B', 'C') < 0.01, JSON.stringify(p));
+  // Two paths with one label are tested as one parameter
+  const two = comparePaths({ data: x, options: optionsSchema.parse({}) }, parseSyntax('visual =~ x1 + x2 + x3\nspeed =~ x7 + x8 + x9\ntextual =~ x4 + x5 + x6\nspeed ~ k*visual\ntextual ~ k*visual'), 'grp');
+  assert.deepEqual(two.paths.map((q) => q.dDf), [2, 2]);
+  assert.ok(Math.abs(two.paths[0].dChisq - two.paths[1].dChisq) < 1e-6);
+  const i = invariance({ data: x, options: optionsSchema.parse({ refGroup: 'C' }) }, m, 'grp');
+  assert.equal(i.groups[0].value, 'C');
+  assert.ok(i.latentMeans.every((q) => q.group !== 'C'));
+});

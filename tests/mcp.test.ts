@@ -49,7 +49,7 @@ const CFA = 'visual =~ x1 + x2 + x3\ntextual =~ x4 + x5 + x6\nspeed =~ x7 + x8 +
 
 test('tools are listed with descriptions', async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 18);
+  assert.equal(tools.length, 19);
   for (const t of tools) assert.ok((t.description ?? '').length > 30, t.name);
   assert.match(client.getInstructions() ?? '', /lavaan syntax/);
 });
@@ -216,4 +216,21 @@ test('groups: paths compared; unusual rows found and left out for a reason', asy
   assert.match((await call('report', { project: 'Paths' })).text, /2 unusual rows were left out \[give the reason\]/);
   r = await call('fit_model', { project: 'Paths', leave_out_rows: [999] });
   assert.match(r.text, /no row 999/);
+});
+
+test('second user test: a typing error is found and corrected; models are compared in words', async () => {
+  const f = join(dir, 'typo.csv');
+  const r0 = (i: number, k: number) => 1 + ((i * 7 + k * 3 + Math.floor(i / 3) * k) % 7);
+  writeFileSync(f, 'a1,a2,a3,b1,b2,b3\n' + Array.from({ length: 120 }, (_, i) => { const s = 3 * Math.sin(i * 1.7); const t2 = 0.6 * s + 2 * Math.cos(i * 2.3); return [0, 1, 2, 3, 4, 5].map((k) => (i === 40 && k === 1 ? 55 : Math.min(7, Math.max(1, Math.round(4 + (k < 3 ? s : t2) + 0.35 * (r0(i, k) - 4)))))).join(','); }).join('\n'));
+  await call('create_project', { name: 'Typo' });
+  await call('import_data', { project: 'Typo', path: f });
+  let r = await call('describe_data', { project: 'Typo' });
+  assert.deepEqual(r.data.values_far_from_all_others.map((x: any) => [x.variable, x.row, x.value]), [['a2', 41, 55]]);
+  r = await call('correct_values', { project: 'Typo', values: [{ row: 41, variable: 'a2', value: 5 }] });
+  assert.equal(r.data.corrections_in_the_project, 1);
+  await call('set_model', { project: 'Typo', name: 'Two factors', syntax: 'A =~ a1 + a2 + a3\nB =~ b1 + b2 + b3' });
+  await call('set_model', { project: 'Typo', name: 'Unrelated', syntax: 'A =~ a1 + a2 + a3\nB =~ b1 + b2 + b3\nA ~~ 0*B' });
+  r = await call('compare_models', { project: 'Typo', models: ['Two factors', 'Unrelated'] });
+  assert.match(r.data.reading, /“Two factors” fitted significantly better than the simpler “Unrelated”, Δχ²\(1\)/);
+  assert.match((await call('report', { project: 'Typo', model: 'Two factors' })).text, /1 value was corrected by hand \[explain\]/);
 });

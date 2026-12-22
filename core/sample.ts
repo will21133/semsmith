@@ -251,3 +251,45 @@ export function unusualRows(d: RawData, names: string[], options: Pick<Options, 
     .filter((x) => x.p < alpha)
     .sort((x, y) => y.d2 - x.d2);
 }
+
+/** A single value far away from all others in a column that otherwise holds a short scale: 55 among answers from 1 to 7. */
+export function oddValues(d: RawData): { column: string; row: number; value: number; low: number; high: number }[] {
+  const miss = new Set(d.missingCodes);
+  const out: { column: string; row: number; value: number; low: number; high: number }[] = [];
+  for (const c of d.columns) {
+    const v = c.values.map((x, row) => ({ x, row })).filter((q): q is { x: number; row: number } => typeof q.x === 'number' && !miss.has(q.x));
+    if (v.length < 20) continue;
+    const s = [...v].sort((a, b) => a.x - b.x);
+    const few = Math.max(1, Math.floor(0.01 * v.length));
+    // Take away up to 1% at each end when a gap of more than three times the remaining range separates it
+    for (let k = few; k >= 1; k--) {
+      const inner = s[s.length - 1 - k].x - s[0].x;
+      if (inner > 0 && s[s.length - k].x - s[s.length - 1 - k].x > 3 * inner) {
+        s.slice(-k).forEach((q) => out.push({ column: c.name, row: q.row, value: q.x, low: s[0].x, high: s[s.length - 1 - k].x }));
+        break;
+      }
+      const inner2 = s[s.length - 1].x - s[k].x;
+      if (inner2 > 0 && s[k].x - s[k - 1].x > 3 * inner2) {
+        s.slice(0, k).forEach((q) => out.push({ column: c.name, row: q.row, value: q.x, low: s[k].x, high: s[s.length - 1].x }));
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Correct one value; what it was is kept, so that the report and the R script can say so. */
+export function editValue(d: RawData, row: number, column: string, to: number | string | null): RawData {
+  const c = d.columns.find((x) => x.name === column);
+  if (!c || c.values[row] === to) return d;
+  const old = d.edits?.find((e) => e.row === row && e.column === column);
+  const from = old ? old.from : c.values[row];
+  const rest = (d.edits ?? []).filter((e) => e !== old);
+  const edits = from === to ? rest : [...rest, { row, column, from, to }];
+  // Reverse-scored copies follow their original
+  const columns = d.columns.map((x) => {
+    const v = x === c ? to : x.reverse?.of === column ? (typeof to === 'number' ? x.reverse.low + x.reverse.high - to : null) : undefined;
+    return v === undefined ? x : { ...x, values: x.values.map((q, i) => (i === row ? v : q)) };
+  });
+  return { ...d, columns, edits: edits.length ? edits : undefined };
+}

@@ -66,6 +66,9 @@ export function groupSample(p: Pick<Project, 'data' | 'options'>, m: Model, grou
   }
   const base = compile(m, { scale: o.scale });
   const sample = makeSample(data, base.names.slice(0, base.p), o, group);
+  // The group the others are compared with comes first
+  const ref = o.refGroup === undefined ? -1 : sample.groups.findIndex((g) => g.label === o.refGroup);
+  if (ref > 0) sample.groups.unshift(...sample.groups.splice(ref, 1));
   if (sample.groups.length < 2) throw new UserError(`“${group}” has only one value among the rows used; at least two groups are needed.`, `在所用的行里，“${group}”只有一个取值，至少需要两组。`);
   return { o, base, sample, labels: sample.groups.map((g) => g.label) };
 }

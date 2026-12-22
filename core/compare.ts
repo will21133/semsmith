@@ -1,5 +1,7 @@
 // Are two models nested? Decided from their arrows, and for factor models from how items are grouped.
 import type { Model } from './model.ts';
+import { chisqDifference } from './invariance.ts';
+import type { Result } from './results.ts';
 
 export type Nesting = 'same-variables' | 'nested' | 'different-variables' | 'unclear';
 
@@ -41,3 +43,33 @@ export function nesting(a: Model, b: Model): Nesting {
   }
   return 'unclear';
 }
+
+export interface Compared {
+  model: Model;
+  r: Result | null;
+  /** Why it has no result */
+  error?: { en: string; zh: string };
+  /** Against the first model of the list */
+  diff?: { dChisq: number; dDf: number; p: number | null };
+  dCfi?: number;
+  dAic?: number;
+  /** Why a comparison is not possible */
+  why?: 'variables' | 'rows';
+  /** The other model contains this one, so their χ² can be compared */
+  nested?: boolean;
+}
+const usable = (r: Result | null) => !!r && r.converged && !r.notes.some((n) => n.level === 'error');
+const cfi = (r: Result) => (r.fit.scaled ? r.fit.scaled.cfi : r.fit.cfi) ?? 1;
+/** Every model against the first. */
+export function compareModels(list: Pick<Compared, 'model' | 'r' | 'error'>[]): Compared[] {
+  const b = list[0];
+  return list.map((x, i) => {
+    if (!i || !usable(x.r) || !usable(b.r)) return { ...x };
+    const nest = nesting(b.model, x.model);
+    if (nest === 'different-variables') return { ...x, why: 'variables' as const };
+    if (x.r!.n !== b.r!.n) return { ...x, why: 'rows' as const };
+    const d = nest === 'unclear' ? undefined : chisqDifference(b.r!.fit, x.r!.fit);
+    return { ...x, nested: nest !== 'unclear', ...(d && d.dDf ? { diff: d } : {}), dCfi: cfi(x.r!) - cfi(b.r!), dAic: x.r!.fit.aic - b.r!.fit.aic };
+  });
+}
+export { usable as usableResult };

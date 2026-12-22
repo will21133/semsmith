@@ -3,6 +3,7 @@ import { APP_VERSION, indicatorIds, type Edge, type Model, type Options, type Pr
 import type { Effect, Estimate, FitIndices, Result } from './results.ts';
 import { measurementPart, type Invariance } from './invariance.ts';
 import type { PathComparison } from './groups.ts';
+import { usableResult, type Compared } from './compare.ts';
 import { NAME, writeSyntax } from './syntax.ts';
 import { verdicts } from './verdict.ts';
 
@@ -36,7 +37,7 @@ export function fitSentence(r: Result, lang: Lang): string {
   const hi = s ? s.rmseaHi : f.rmseaHi;
   const chi = s ? 'SBχ²' : 'χ²';
   const core = `${chi}(${f.df}${lang === 'zh' ? '' : `, N = ${f.n}`}) = ${num(X, 2)}, ${pEq(p)}, CFI = ${num1(c, 3)}, TLI = ${num1(t, 3)}, RMSEA = ${num1(m, 3)}, 90% CI [${num1(lo, 3)}, ${num1(hi, 3)}], SRMR = ${num1(f.srmr, 3)}`;
-  if (lang === 'zh') return `模型拟合指标为：${core.replace(/, /g, '，').replace(/\[(.+?)，(.+?)\]/, '[$1, $2]')}（N = ${f.n}）。`;
+  if (lang === 'zh') return `模型拟合指标为：${core.replace(/, /g, '，').replace(/\[(.+?)，(.+?)\]/, '[$1, $2]')}。`;
   return `The model fit was ${core}.`;
 }
 
@@ -61,9 +62,26 @@ export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Re
   if (!r.converged || r.notes.some((n) => n.code === 'unidentified')) return zh ? '这个模型没有得到可用的解（未收敛或不可识别），不能写进论文。请先修改模型。' : 'This model has no usable solution (it did not converge or is not identified), so there is nothing to report. Revise the model first.';
   out.push(
     zh
-      ? `使用 Semsmith ${APP_VERSION} 进行${kind}，采用${estimatorText(r, o, lang)}估计（N = ${r.n}${r.filter ? `，仅 ${r.filter}` : ''}${r.dropped ? `，另有 ${r.dropped} 行因缺失值未纳入` : ''}${r.omitted ? `，剔除 ${r.omitted} 行异常数据【请注明原因】` : ''}）。${fitSentence(r, lang)}`
+      ? `使用 Semsmith ${APP_VERSION} ${lat ? (reg ? '建立结构方程模型' : '进行验证性因子分析') : '进行路径分析'}，采用${estimatorText(r, o, lang)}估计（N = ${r.n}${r.filter ? `，仅 ${r.filter}` : ''}${r.dropped ? `，另有 ${r.dropped} 行因缺失值未纳入` : ''}${r.omitted ? `，剔除 ${r.omitted} 行异常数据【请注明原因】` : ''}）。${fitSentence(r, lang)}`
       : `We fitted a ${kind} in Semsmith ${APP_VERSION} using ${estimatorText(r, o, lang)} (N = ${r.n}${r.filter ? `; only rows with ${r.filter}` : ''}${r.dropped ? `; ${r.dropped} rows with missing values were excluded` : ''}${r.omitted ? `; ${r.omitted} unusual ${r.omitted > 1 ? 'rows were' : 'row was'} left out [give the reason]` : ''}). ${fitSentence(r, lang)}`,
   );
+  // What was done to the data and which constraints were set
+  const did: string[] = [];
+  if (p.data?.kind === 'raw') {
+    const codes = p.data.missingCodes;
+    if (codes.length) did.push(zh ? `数值 ${codes.join('、')} 按缺失处理` : `${codes.length > 1 ? 'The values' : 'The value'} ${codes.join(', ')} ${codes.length > 1 ? 'were' : 'was'} treated as missing`);
+    const names = new Set(m.nodes.map((n) => n.name));
+    const rv = p.data.columns.filter((c) => c.reverse && names.has(c.name)).map((c) => c.reverse!.of);
+    if (rv.length) did.push(zh ? `${rv.join('、')} 已反向计分` : `${rv.join(', ')} ${rv.length > 1 ? 'were' : 'was'} reverse-scored`);
+    const ed = p.data.edits?.length ?? 0;
+    if (ed) did.push(zh ? `手工更正了 ${ed} 个数值【请说明】` : `${ed} value${ed > 1 ? 's were' : ' was'} corrected by hand [explain]`);
+  }
+  const byLabel = new Map<string, number>();
+  for (const e of m.edges) if (e.label && e.fixed === undefined) byLabel.set(e.label, (byLabel.get(e.label) ?? 0) + 1);
+  const eq = [...byLabel].filter(([, n]) => n > 1).map(([l]) => l);
+  const nm = new Map(m.nodes.map((n) => [n.id, n.name]));
+  for (const l of eq) did.push(zh ? `${m.edges.filter((e) => e.label === l).map((e) => `${nm.get(e.from)} → ${nm.get(e.to)}`).join('、')} 设为相等` : `the parameters ${m.edges.filter((e) => e.label === l).map((e) => `${nm.get(e.from)} → ${nm.get(e.to)}`).join(' and ')} were held equal`);
+  if (did.length) out.push(zh ? `${did.join('；')}。` : `${did.join('; ').replace(/^./, (c) => c.toUpperCase())}.`);
   const v = verdicts(r.fit).filter((x) => x.key !== 'chisqDf');
   if (v.length) {
     const label = (k: string) => k.toUpperCase();
@@ -102,17 +120,20 @@ export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Re
     const one = (e: Estimate) => `${e.rhs} → ${e.lhs}: β = ${num1(e.std)}, B = ${num(e.est, 2)}, SE = ${num(e.se, 2)}, ${pEq(e.p)}`;
     out.push(zh ? `结构路径：${regs.map(one).join('；')}。` : `Structural paths: ${regs.map(one).join('; ')}.`);
   }
-  const struct = r.r2.filter((x) => regs.some((e) => e.lhs === x.name));
+  // R² has no clear meaning in a feedback loop
+  const struct = r.notes.some((n) => n.code === 'loop') ? [] : r.r2.filter((x) => regs.some((e) => e.lhs === x.name));
   if (struct.length) out.push(zh ? `解释的方差：${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join('，')}。` : `Variance explained: ${struct.map((x) => `${x.name} R² = ${num1(x.r2)}`).join(', ')}.`);
   const spec = r.effects.filter((e) => e.kind === 'specific' && e.path!.length > 2);
   const def = r.effects.filter((e) => e.kind === 'defined');
-  const eff = [...spec.slice(0, 12), ...def];
+  // Total indirect effects where there are several routes
+  const total = r.effects.filter((e) => e.kind === 'indirect' && spec.filter((q) => q.from === e.from && q.to === e.to).length > 1);
+  const eff = [...spec.slice(0, 12), ...total.slice(0, 8), ...def];
   para();
   if (eff.length) {
     const lvl = Math.round(r.ciLevel * 100);
     const one = (e: Effect) => {
       const iv = e.boot ? `[${num(e.boot.lo, 3)}, ${num(e.boot.hi, 3)}]` : `[${num(e.lo, 3)}, ${num(e.hi, 3)}]`;
-      return `${e.kind === 'defined' ? e.path![0] : e.path!.join(' → ')} = ${num(e.est, 3)}, ${lvl}% CI ${iv}`;
+      return `${e.kind === 'defined' ? e.path![0] : e.kind === 'indirect' ? (zh ? `${e.from} → ${e.to} 间接合计` : `${e.from} → ${e.to} in total`) : e.path!.join(' → ')} = ${num(e.est, 3)}, ${lvl}% CI ${iv}`;
     };
     const how = r.bootstrap ? (zh ? `偏差校正的自助法区间，${r.bootstrap.used} 次重复抽样` : `bias-corrected bootstrap intervals, ${r.bootstrap.used} resamples`) : p.data?.kind === 'cov' ? (zh ? 'Delta 法（正态近似）区间；自助法需要原始数据' : 'delta-method (normal) intervals; bootstrap intervals would need the raw data') : zh ? 'Delta 法（正态近似）区间；间接效应建议改用自助法' : 'delta-method (normal) intervals; bootstrap intervals are preferable for indirect effects';
     out.push(zh ? `间接效应${def.length ? '与自定义参数' : ''}（非标准化；${how}）：${eff.map(one).join('；')}。` : `Indirect effects${def.length ? ' and defined parameters' : ''} (unstandardised; ${how}): ${eff.map(one).join('; ')}.`);
@@ -223,7 +244,7 @@ export function invarianceText(v: Invariance, lang: Lang): string {
   }
   if ((fail < 0 || fail > 2) && v.latentMeans.length) {
     const sg = v.latentMeans.filter((x) => x.p !== null && x.p < 0.05);
-    out.push(sg.length ? (zh ? `潜变量均值差异显著的有：${sg.map((x) => `${x.factor}（${x.group} 比 ${v.groups[0].value} ${x.est > 0 ? '高' : '低'} ${num(Math.abs(x.est), 2)}，p ${pText(x.p)}）`).join('、')}。` : `Factor means differed for ${sg.map((x) => `${x.factor} (${x.group} ${x.est > 0 ? 'higher' : 'lower'} than ${v.groups[0].value} by ${num(Math.abs(x.est), 2)}, ${x.p! < 0.001 ? 'p < .001' : `p = ${num1(x.p, 3)}`})`).join(', ')}.`) : zh ? '各组潜变量均值没有显著差异。' : 'No factor mean differed significantly between the groups.');
+    out.push(sg.length ? (zh ? `潜变量均值差异显著的有：${sg.map((x) => `${x.factor}（${x.group} 比 ${v.groups[0].value} ${x.est > 0 ? '高' : '低'} ${num(Math.abs(x.est), 2)}，p ${pText(x.p)}）`).join('、')}。` : `Factor means differed for ${sg.map((x) => `${x.factor} (${x.group} ${x.est > 0 ? 'higher' : 'lower'} than ${v.groups[0].value} by ${num(Math.abs(x.est), 2)}, ${x.p! < 0.001 ? 'p < .001' : `p = ${num1(x.p, 3)}`})`).join(', ')}.`) : zh ? `没有潜变量均值与 ${v.groups[0].value} 有显著差异${v.groups.length > 2 ? '（其他组之间未比较，可更换参照组）' : ''}。` : `No factor mean differed significantly from that of ${v.groups[0].value}${v.groups.length > 2 ? ' (the other groups were not compared with each other; change the reference group to do so)' : ''}.`);
   }
   if (v.pathsIgnored) out.push(zh ? '（检验只使用模型的测量部分，忽略潜变量之间的路径。）' : '(Only the measurement part of the model was used; paths between factors were ignored.)');
   return out.join(zh ? '' : ' ');
@@ -246,6 +267,11 @@ export function pathsText(v: PathComparison, lang: Lang): string {
   const show = (x: PathComparison['paths'][number]) => `${x.from} → ${x.to}${zh ? '（' : ' ('}${v.groups.map((g, i) => `${groupName(v.group, g.value)} β = ${num1(x.est[i].std)}`).join(zh ? '，' : ', ')}${zh ? '；' : '; '}${eq(x)}${zh ? '）' : ')'}`;
   if (k.length) out.push(zh ? `${sig ? '不同的路径有：' : '单独检验时差异显著的路径有：'}${k.map(show).join('；')}。${sig ? '' : '由于总体检验不显著，这些差异应谨慎看待。'}` : `${sig ? 'Paths that differed:' : 'Tested one at a time, these paths differed:'} ${k.map(show).join('; ')}.${sig ? '' : ' As the overall test is not significant, treat them with caution.'}`);
   else if (sig) out.push(zh ? '但逐条检验时没有单独显著的路径。' : 'Tested one at a time, however, no single path differed significantly.');
+  for (const x of v.paths.filter((q) => q.pairs?.length)) {
+    const on = x.pairs!.filter((q) => q.p < 0.05);
+    const pn = (q: { a: number; b: number }) => `${groupName(v.group, v.groups[q.a].value)} – ${groupName(v.group, v.groups[q.b].value)}`;
+    out.push(zh ? `${x.from} → ${x.to} 的两两比较（Holm 校正）：${on.length ? `${on.map((q) => `${pn(q)}（${pEq(q.p)}）`).join('、')} 有差异` : '没有哪两组单独有显著差异'}${on.length && on.length < x.pairs!.length ? `，${x.pairs!.filter((q) => q.p >= 0.05).map(pn).join('、')} 无显著差异` : ''}。` : `Pairwise tests for ${x.from} → ${x.to} (Holm-adjusted): ${on.length ? `a difference between ${on.map((q) => `${pn(q)} (${pEq(q.p)})`).join(', ')}` : 'no two groups differed on their own'}${on.length && on.length < x.pairs!.length ? `; none between ${x.pairs!.filter((q) => q.p >= 0.05).map(pn).join(', ')}` : ''}.`);
+  }
   if (v.metric && !v.metric.holds) out.push(zh ? `注意：载荷相等的假设不成立（ΔCFI = ${num1(v.metric.dCfi, 3)}，ΔRMSEA = ${num1(v.metric.dRmsea, 3)}），各组潜变量的含义可能不同，路径不宜直接比较。` : `Note: equal loadings did not hold (ΔCFI = ${num1(v.metric.dCfi, 3)}, ΔRMSEA = ${num1(v.metric.dRmsea, 3)}); the factors may mean different things in the groups, so their paths should not be compared as they are.`);
   if (v.paths.length > 3) out.push(zh ? '（逐条检验次数较多时会增加偶然显著的可能。）' : '(With many tests, one may be significant by chance.)');
   return out.join(zh ? '' : ' ');
@@ -285,6 +311,51 @@ export function invarianceTable(v: Invariance, lang: Lang): Table {
   };
 }
 
+/** Models side by side, every one against the first. */
+export function compareTable(list: Compared[], lang: Lang): Table {
+  const zh = lang === 'zh';
+  const base = list[0]?.model.name ?? '';
+  return {
+    title: zh ? '模型比较' : 'Comparison of models',
+    sheet: zh ? '模型比较' : 'Models',
+    rows: [
+      [zh ? '模型' : 'Model', 'χ²', 'df', 'CFI', 'TLI', 'RMSEA', 'SRMR', 'AIC', 'BIC', 'Δχ²', 'Δdf', 'p', 'ΔCFI', 'ΔAIC'],
+      ...list.map((x) => {
+        if (!usableResult(x.r)) return [x.model.name, zh ? '没有可用的解' : 'no usable solution', ...new Array(12).fill('')];
+        const f = x.r!.fit;
+        const s = f.scaled;
+        return [x.model.name, num(s ? s.chisq : f.chisq, 2), String(f.df), num1(s ? s.cfi : f.cfi, 3), num1(s ? s.tli : f.tli, 3), num1(s ? s.rmsea : f.rmsea, 3), num1(f.srmr, 3), num(f.aic, 1), num(f.bic, 1), x.diff ? num(x.diff.dChisq, 2) : '', x.diff ? String(x.diff.dDf) : '', x.diff ? pText(x.diff.p) : '', x.dCfi !== undefined ? num1(x.dCfi, 3) : '', x.dAic !== undefined ? num(x.dAic, 1) : x.why ? (zh ? '不可比' : 'not comparable') : ''];
+      }),
+    ],
+    note: zh ? `Δ：与“${base}”相比。Δχ² 只用于嵌套模型。AIC、BIC 越小越好。` : `Δ: compared with “${base}”. Δχ² is given for nested models only. Lower AIC and BIC are better.`,
+  };
+}
+/** What the comparison says, in words. */
+export function compareText(list: Compared[], lang: Lang): string {
+  const zh = lang === 'zh';
+  const b = list[0];
+  if (!b || !usableResult(b.r)) return '';
+  const B = b.model.name;
+  return list
+    .slice(1)
+    .map((x) => {
+      const X = x.model.name;
+      if (!usableResult(x.r)) return zh ? `“${X}”没有可用的解。` : `“${X}” has no usable solution.`;
+      if (x.why === 'variables') return zh ? `“${X}”与“${B}”的观测变量不同，χ²、AIC、BIC 都不能比较。` : `“${X}” has other observed variables than “${B}”, so neither χ² nor AIC and BIC can be compared.`;
+      if (x.why === 'rows') return zh ? `“${X}”使用的行数（${x.r!.n}）与“${B}”（${b.r!.n}）不同，不能直接比较。` : `“${X}” uses ${x.r!.n} rows and “${B}” ${b.r!.n}, so they cannot be compared.`;
+      if (x.diff && x.diff.p !== null) {
+        const more = x.r!.fit.df < b.r!.fit.df ? X : B;
+        const less = more === X ? B : X;
+        const t = `Δχ²(${x.diff.dDf}) = ${num(x.diff.dChisq, 2)}${zh ? '，' : ', '}${pEq(x.diff.p)}`;
+        return x.diff.p < 0.05 ? (zh ? `“${more}”的拟合显著优于较简单的“${less}”（${t}），多出的参数是需要的。` : `“${more}” fitted significantly better than the simpler “${less}”, ${t}: the additional parameters are needed.`) : zh ? `“${more}”并不显著优于较简单的“${less}”（${t}），应选较简单的模型。` : `“${more}” did not fit significantly better than the simpler “${less}”, ${t}, so the simpler model is preferred.`;
+      }
+      if (x.nested) return zh ? `“${X}”与“${B}”自由度相同，拟合无法区分优劣，需要由理论决定。` : `“${X}” and “${B}” have the same degrees of freedom; fit cannot decide between them, theory has to.`;
+      const d = x.dAic ?? 0;
+      return zh ? `“${X}”与“${B}”不是嵌套模型；按 AIC，${Math.abs(d) < 2 ? '两者没有实质差别' : `“${d < 0 ? X : B}”更好`}（ΔAIC = ${num(d, 1)}）。` : `“${X}” and “${B}” are not nested; by AIC ${Math.abs(d) < 2 ? 'there is no real difference' : `“${d < 0 ? X : B}” is better`} (ΔAIC = ${num(d, 1)}).`;
+    })
+    .join(zh ? '' : ' ');
+}
+
 /** Names that lavaan accepts, unique, by original name. */
 export function safeNames(names: string[]): Map<string, string> {
   const out = new Map<string, string>();
@@ -321,6 +392,7 @@ export function rScript(p: Project, given: Model): string {
     if (/\.z?sav$/i.test(file)) lines.push(`data <- foreign::read.spss(${q(file)}, to.data.frame = TRUE, use.value.labels = FALSE)   # the file must be in the working folder`);
     else if (/\.xlsx$/i.test(file)) lines.push(`data <- as.data.frame(readxl::read_excel(${q(file)}))   # needs the readxl package; the file must be in the working folder`);
     else lines.push(`data <- read.csv(${q(file)}, fileEncoding = "UTF-8-BOM", check.names = FALSE)   # the file must be in the working folder`);
+    for (const e of p.data?.edits ?? []) lines.push(`data[${e.row + 1}, ${q(e.column)}] <- ${e.to === null ? 'NA' : typeof e.to === 'number' ? e.to : q(e.to)}   # corrected by hand, was ${e.from === null ? 'empty' : e.from}`);
     if (p.data?.missingCodes.length) lines.push(`data[] <- lapply(data, function(x) if (is.numeric(x)) replace(x, x %in% c(${p.data.missingCodes.join(', ')}), NA) else x)`);
     // Columns made in Semsmith (reverse-scored items)
     for (const c of p.data?.columns ?? []) if (c.reverse) lines.push(`data[[${q(c.name)}]] <- ${c.reverse.low + c.reverse.high} - data[[${q(c.reverse.of)}]]`);
