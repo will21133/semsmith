@@ -234,3 +234,9 @@ test('second user test: a typing error is found and corrected; models are compar
   assert.match(r.data.reading, /“Two factors” fitted significantly better than the simpler “Unrelated”, Δχ²\(1\)/);
   assert.match((await call('report', { project: 'Typo', model: 'Two factors' })).text, /1 value was corrected by hand \[explain\]/);
 });
+
+test('a misspelt argument is refused, not ignored', async () => {
+  const r: any = await client.callTool({ name: 'list_projects', arguments: { nmae: 'x' } });
+  assert.ok(r.isError);
+  assert.match(r.content[0].text, /nmae/);
+});

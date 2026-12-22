@@ -33,6 +33,9 @@ Good practice: check the measurement model (CFA) before structural paths; report
 Only summary statistics are returned, never the rows of the data.`,
     },
   );
+  // Unknown arguments are refused, so that a misspelt option is not ignored in silence
+  const register = server.registerTool.bind(server) as (name: string, def: any, fn: any) => any;
+  server.registerTool = ((name: string, def: any, fn: any) => register(name, { ...def, inputSchema: z.strictObject(def.inputSchema ?? {}) }, fn)) as typeof server.registerTool;
   const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data, null, 1) }] });
   const wrap =
     <A,>(fn: (a: A) => Promise<unknown> | unknown) =>

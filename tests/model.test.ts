@@ -230,3 +230,14 @@ test('user test 2: names with spaces, loops, poor fit, tables and arrangement', 
   const loop = analyze(p, { ...pm, defined: [], edges: [...pm.edges.filter((e) => e.kind === 'load' || e.id === reg.id), { id: 'back', kind: 'reg', from: reg.to, to: reg.from, fixed: 0.1 }] });
   assert.ok(loop.notes.some((n) => n.code === 'loop'), JSON.stringify(loop.notes));
 });
+
+test('numbers with commas: thousands, decimals and what cannot be told', () => {
+  const col = (cells: string[], english = false) => columnsOf([['a'], ...cells.map((c) => [c])], english)[0].values;
+  assert.deepEqual(col(['1,200', '900', '12,500'], true), [1200, 900, 12500]);
+  assert.deepEqual(col(['1,234,567', '900']), [1234567, 900]);
+  assert.deepEqual(col(['1,200.50', '3']), [1200.5, 3]);
+  assert.deepEqual(col(['3,5', '4', '2,25']), [3.5, 4, 2.25]);
+  // A whole file, as a spreadsheet program writes it
+  const file = Buffer.from('Unit,Cost\nA,"1,200"\nB,900\nC,"2,450"\n');
+  assert.deepEqual((importData('x.csv', file).data as any).columns[1].values, [1200, 900, 2450]);
+});
