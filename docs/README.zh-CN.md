@@ -64,6 +64,10 @@ Amos 只有 Windows 版，而且按年租用。免费的 lavaan 很好，但要�
 
 **不支持什么？** 形成型潜变量、潜变量交互、多层模型、PLS-SEM。
 
+## 相关工具
+
+同一作者的其他免费开源软件（[网站](https://will21133.github.io/zh/)）：[Plotsmith](https://github.com/will21133/plotsmith)（科研绘图与曲线拟合）、[Qualsmith](https://github.com/will21133/qualsmith)（访谈与质性编码）、[Powersmith](https://github.com/will21133/powersmith)（样本量与功效）、[DOEsmith](https://github.com/will21133/doesmith)（试验设计与响应面）、[Effismith](https://github.com/will21133/effismith)（效率分析 DEA）、[Tidysmith](https://github.com/will21133/tidysmith)（数据清洗）、[Tracesmith](https://github.com/will21133/tracesmith)（从图表图片取数）、[Phylo Studio](https://github.com/will21133/phylo-studio)（系统发育树）。
+
 ## 许可证
 
 GPL-3.0-or-later。
