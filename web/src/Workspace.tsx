@@ -1,7 +1,7 @@
 // The project: variables on the left, model tabs, the diagram and its results.
 import { Boundary } from './Boundary.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Undo2, Redo2, Download, Plus, Search, Languages, Home as HomeIcon, Sparkles, Network, Table2, GitCompareArrows, Users, Database, Code2, X, FileUp, Circle } from 'lucide-react';
+import { ChevronDown, Undo2, Redo2, Download, Plus, Search, Languages, Home as HomeIcon, Network, Table2, GitCompareArrows, Users, Database, Code2, X, FileUp, Circle, Plug, Bot } from 'lucide-react';
 import { emptyModel, newId, type Change, type Data, type Model, type Options, type Project } from '../../core/model.ts';
 import { suspectCodes } from '../../core/sample.ts';
 import { DEFAULT_DIAGRAM, diagramSvg, type DiagramOptions } from '../../core/diagram.ts';
@@ -275,7 +275,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
         <span className={`save-status ${s.status}`}>{s.status === 'saving' ? L('Saving…', '保存中…') : s.status === 'error' ? t('saveFailed') : L('Saved', '已保存')}</span>
         <span className="spacer" />
         <button type="button" className="btn ghost" onClick={() => dialog(<AIDialog onClose={() => dialog(null)} />)}>
-          <Sparkles size={14} /> {L('Connect AI', '连接 AI')}
+          <Plug size={14} /> {L('Connect AI', '连接 AI')}
         </button>
         <Menu
           align="right"
@@ -449,7 +449,7 @@ function ModelBar({ p, m, apply, pick, dialog }: { p: Project; m: Model | undefi
           <span key={x.id} className={`model-tab${x.id === m?.id ? ' on' : ''}`}>
             <button type="button" className="model-pick" onClick={() => pick(x.id)} onDoubleClick={() => setRenaming(x.id)} title={x.createdBy ? `${x.name} · ${x.createdBy}` : x.name}>
               {x.name}
-              {x.createdBy && <Sparkles size={11} className="ai-ico" />}
+              {x.createdBy && <Bot size={11} className="ai-ico" />}
             </button>
             {x.id === m?.id && (
               <Menu

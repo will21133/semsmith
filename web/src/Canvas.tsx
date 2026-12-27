@@ -68,7 +68,7 @@ export function Canvas(p: CanvasProps) {
     if (!el) return;
     const r = el.getBoundingClientRect();
     if (!r.width || !s.nodes.length) return setView({ x: r.width / 2 - 200, y: 60, k: 1 });
-    const pad = 46;
+    const pad = 28;
     const k = Math.min(1.35, Math.max(0.2, Math.min((r.width - 2 * pad) / Math.max(1, s.box.w), (r.height - 2 * pad - 30) / Math.max(1, s.box.h))));
     setView({ k, x: r.width / 2 - (s.box.x + s.box.w / 2) * k, y: (r.height + 30) / 2 - (s.box.y + s.box.h / 2) * k });
   };

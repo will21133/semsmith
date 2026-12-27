@@ -1,10 +1,12 @@
 // Start page: projects on this computer, open a data file or project, example.
 import { useEffect, useRef, useState } from 'react';
-import { FolderOpen, Plus, FileUp, Sparkles, MoreHorizontal, BookOpen, Languages } from 'lucide-react';
+import { FolderOpen, Plus, FileUp, MoreHorizontal, BookOpen, Languages, Plug } from 'lucide-react';
 import { api, fileBase64, type ProjectInfo } from './api.ts';
 import { t, errText, getLang, setLang, useLang, L, fmtDate } from './i18n.ts';
 import { Confirm, Menu, toast } from './ui.tsx';
 import { AIDialog, Logo } from './dialogs.tsx';
+import exampleEn from './images/example-en.png';
+import exampleZh from './images/example-zh.png';
 
 export function Home({ onOpen }: { onOpen: (id: string) => void }) {
   useLang();
@@ -54,16 +56,16 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
         <Logo />
         <span className="spacer" />
         <button type="button" className="btn ghost" onClick={() => setDialog('ai')}>
-          <Sparkles size={14} /> {L('Connect AI', '连接 AI')}
+          <Plug size={14} /> {L('Connect AI', '连接 AI')}
         </button>
         <button type="button" className="btn ghost" title={L('Language', '语言')} onClick={() => setLang(getLang() === 'zh' ? 'en' : 'zh')}>
           <Languages size={14} /> {getLang() === 'zh' ? 'English' : '中文'}
         </button>
       </header>
-      <main className="home-main">
+      <main className={`home-main${list?.length === 0 ? ' first' : ''}`}>
         <div className="home-intro">
-          <h1>{L('Structural equation modelling, drawn and explained', '结构方程模型：画出来，算清楚')}</h1>
-          <p className="muted">{L('Factor analysis, path models and mediation. Draw the diagram, see the fit at once, and take the tables and text to your paper. Same numbers as lavaan.', '验证性因子分析、路径分析、中介模型。画出路径图，立刻看到拟合结果，表格和文字可直接用于论文。数值与 lavaan 一致。')}</p>
+          <h1>{L('Structural equation models', '结构方程模型')}</h1>
+          <p className="muted">{L('Open a data file, draw the diagram, and the estimates appear on the arrows. For factor analysis, path analysis and mediation. The numbers are tested against lavaan.', '打开数据，画路径图，估计值会直接显示在箭头上。可以做验证性因子分析、路径分析和中介。数值与 lavaan 对照测试过。')}</p>
           <div className="home-actions">
             <button type="button" className="btn primary" onClick={create}>
               <Plus size={14} /> {L('New project', '新建项目')}
@@ -97,12 +99,18 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
           </div>
           <p className="muted small">{L('Excel, CSV and SPSS (.sav) files. You can also drop a file onto this window.', '支持 Excel、CSV 和 SPSS（.sav）。也可以把文件拖到这个窗口。')}</p>
         </div>
+        {list?.length === 0 ? (
+          <figure className="home-example">
+            <button type="button" onClick={() => void api.example(getLang()).then((r) => onOpen(r.id), (e) => toast(errText(e), 'error'))}>
+              <img src={getLang() === 'zh' ? exampleZh : exampleEn} width={1200} height={465} alt="" />
+              <span>{getLang() === 'zh' ? '示例：课程 App 使用意愿，340 份问卷。点图片打开。' : 'Example: why students use a course app, 340 answers. Click to open it.'}</span>
+            </button>
+          </figure>
+        ) : (
         <section className="home-list">
           <h2>{L('Projects', '项目')}</h2>
           {list === null ? (
             <p className="muted">{L('Loading…', '载入中…')}</p>
-          ) : list.length === 0 ? (
-            <p className="muted empty">{L('No projects yet. Open a data file, or try the example.', '还没有项目。打开一个数据文件，或试试示例。')}</p>
           ) : (
             <ul className="project-cards">
               {list.map((p) => (
@@ -136,6 +144,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
             <FolderOpen size={12} /> {L('Open the projects folder', '打开项目文件夹')}
           </button>
         </section>
+        )}
       </main>
       {dialog === 'ai' && <AIDialog onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === 'object' && 'del' in dialog && (
