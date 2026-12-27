@@ -1,18 +1,47 @@
 # Semsmith
 
-**Free, open-source structural equation modelling (SEM) for Mac and Windows.** Draw a path diagram and see the estimates and fit at once. A modern alternative to IBM SPSS Amos, with results that match the R package lavaan, and an MCP server so AI assistants can work with you.
+Structural equation models for people who do not want to write code. Draw the model, and the estimates and fit appear on it. Free, for Mac and Windows.
 
-[Download](https://github.com/will21133/semsmith/releases/latest) · [中文说明](docs/README.zh-CN.md) · [Connect an AI assistant](#use-it-with-an-ai-assistant-mcp) · [FAQ](#faq)
+[**Download**](https://github.com/will21133/semsmith/releases/latest) · [中文](docs/README.zh-CN.md)
 
-![Semsmith: a structural equation model with standardised estimates on the path diagram and fit indices beside it](docs/images/screenshot.jpg)
+![A path diagram with estimates, the results as text for a paper, and three models compared](docs/images/demo.gif)
 
-## Why
+Amos has done this for decades, but only on Windows and for a yearly fee. The free alternative, lavaan, is excellent and needs R. Semsmith is in between: you draw as in Amos, and it calculates as lavaan does.
 
-Amos runs only on Windows and is rented by the year. The free route is the R package lavaan, which is excellent but means writing code. Semsmith puts the two together: you draw, it computes the way lavaan does, and it gives you the tables, the diagram and the text for your paper.
+A first model takes three steps:
 
-It is made for students and researchers in psychology, education, management, marketing, sociology, communication and information systems.
+1. Open your data: Excel, CSV or SPSS, one row per person.
+2. Tick the items of a scale and click **New factor**. Repeat for every scale.
+3. Drag arrows between the factors.
 
-## What it does
+Look at the measurement model before the arrows. If the items do not measure what they should, the paths mean nothing, and the *Results* page tells you so with loadings, reliability, AVE and HTMT. For mediation, switch on the bootstrap and read the interval of the indirect effect.
+
+## Same numbers as lavaan
+
+The tests run classic data sets (Holzinger and Swineford 1939, Bollen's democracy data and others) through both programs. Estimates and standard errors agree within 0.0002, χ² within 0.001. [The script that makes the reference values](tests/fixtures/make_reference.R) is here, so you can repeat it. It has not been compared with Amos directly; Amos uses N − 1 for χ², which you can choose under *Estimation*.
+
+## What it cannot do
+
+PLS-SEM, formative factors, latent interactions, multilevel models, WLSMV for ordinal items. It cannot open `.amw` files. JASP and jamovi are free as well, and lavaan can do nearly everything if you are willing to write a few lines; Semsmith exports an R script to help you cross over.
+
+## Install
+
+[Download](https://github.com/will21133/semsmith/releases/latest) `arm64.dmg` for a Mac with an M-series chip, `x86_64.dmg` for a Mac with Intel, or `x64-setup.exe` for Windows 10 or 11.
+
+The first start brings a warning, because I have not bought a developer certificate. Mac: **System Settings → Privacy & Security → Open Anyway**. Windows: **More info → Run anyway**. The installers are built in public by [GitHub Actions](https://github.com/will21133/semsmith/actions) from the code here. It works offline and has no account.
+
+## With an AI assistant
+
+If you use Claude or another assistant that supports MCP, it can build and check models with you. It sees variable names and summary statistics, not the rows of your data, and the numbers come from Semsmith, not from the language model. [How to connect it](docs/ai-assistants.md). Everything works without one.
+
+## FAQ
+
+**Can I use Likert items?** Yes, treated as continuous, as Amos does; with five or more categories this is common practice. Use robust ML or bootstrap if they are skewed. WLSMV for ordinal data is not available yet.
+
+**How big should my sample be?** To plan the sample size, see [Powersmith](https://github.com/will21133/powersmith). Semsmith warns below 100 cases or 5 cases per parameter.
+
+<details>
+<summary><b>Everything it can do, in detail</b></summary>
 
 - **Draw or type.** Tick the items of a scale and press *New factor*. Drag from one variable to another to draw a path. Or type lavaan syntax: diagram and syntax are two views of the same model.
 - **Immediate results.** Every change is estimated in milliseconds; standardised or unstandardised estimates appear on the arrows.
@@ -30,87 +59,22 @@ It is made for students and researchers in psychology, education, management, ma
 
 Works offline, in English and Chinese. Your data stays on your computer.
 
-## Download
+</details>
 
-| | |
-|---|---|
-| Mac with Apple silicon (M1 or later) | `Semsmith_…_arm64.dmg` |
-| Mac with Intel | `Semsmith_…_x86_64.dmg` |
-| Windows 10 / 11 | `Semsmith_…_x64-setup.exe` |
+## Running from source
 
-Get them from the [latest release](https://github.com/will21133/semsmith/releases/latest). The apps are not signed with a paid certificate. On a Mac, the first time, open **System Settings → Privacy & Security** and choose **Open Anyway**. On Windows choose **More info → Run anyway**.
-
-## A first model in three steps
-
-1. **Open your data** (or *Try the example*). One row per person, variable names in the first row.
-2. **Make the factors.** Tick the items of one scale on the left, press *New factor*, name it. Repeat.
-3. **Draw the paths.** Point at a factor, drag its arrow to another. Read the fit on the right; open *Results* for the tables and the text.
-
-For mediation, choose 5000 samples under *Bootstrap*; indirect effects appear in *Results*.
-
-## Use it with an AI assistant (MCP)
-
-Semsmith includes a [Model Context Protocol](https://modelcontextprotocol.io) server. An assistant such as Claude can import a file, build a model, check it, compare alternatives and write up the result, with the numbers coming from Semsmith's engine and not from the language model. You see the same project in the app and can check every step.
-
-In the app, choose **Connect AI** and copy the configuration. From source:
-
-```json
-{
-  "mcpServers": {
-    "semsmith": { "command": "node", "args": ["/path/to/semsmith/mcp/main.ts"] }
-  }
-}
-```
-
-Then ask, for example:
-
-> Create a Semsmith project from ~/Downloads/survey.sav. Trust is measured by T1–T4, Satisfaction by S1–S3, Loyalty by L1–L3. Check the measurement model first.
-
-> Does satisfaction mediate the effect of trust on loyalty? Use 5000 bootstrap samples and write the results paragraph.
-
-| Tool | What it does |
-|---|---|
-| `list_projects`, `create_project`, `get_project` | Projects, and every model as lavaan syntax |
-| `import_data`, `import_covariance`, `describe_data`, `reverse_items`, `correct_values` | Excel, CSV, SPSS files; a matrix from a paper; descriptives, correlations, normality, outliers; reverse-worded items; typing errors |
-| `set_model`, `delete_model` | A model from lavaan syntax, drawn as a diagram |
-| `fit_model` | Estimates, fit indices and warnings (ML, robust ML, FIML, bootstrap) |
-| `effects` | Direct, indirect, specific and total effects with intervals |
-| `modification_indices`, `reliability` | Where the model misfits; α, CR, AVE, HTMT |
-| `compare_models`, `test_invariance`, `compare_paths` | χ² differences, AIC, BIC; invariance across groups; do paths differ between groups |
-| `report`, `export` | Journal-style text and tables; Word, Excel, R, SVG |
-
-The assistant receives variable names, summary statistics and results, never the rows of your data.
-
-## Accuracy
-
-The test suite compares Semsmith with **lavaan 0.7** on classic data sets (Holzinger & Swineford 1939; Bollen's political democracy) and others: CFA, second-order factors, SEM with equality constraints and correlated residuals, path models with defined parameters, robust ML, FIML with missing data, and invariance models. Estimates and standard errors agree within 0.0002, χ² within 0.001 and fit indices within 0.0001. The reference values are made by [`make_reference.R`](tests/fixtures/make_reference.R), so anyone can repeat the comparison.
-
-## FAQ
-
-**Is Semsmith a free alternative to Amos?** Yes. It draws path diagrams and estimates CFA, path and SEM models with maximum likelihood, bootstrap and groups, on Mac as well as Windows. It does not open `.amw` files: redraw the model (it takes minutes), or type it as syntax.
-
-**Will I get the same numbers as Amos or lavaan?** The same as lavaan by default. Amos multiplies by N − 1 when it computes χ²; choose *N − 1* under *Estimation* to follow it. CFI and TLI for models with observed predictors can differ slightly, because programs define the baseline model differently.
-
-**Can I use Likert items?** Yes, treated as continuous, as Amos does; with five or more categories this is common practice. Use robust ML or bootstrap if they are skewed. WLSMV for ordinal data is not available yet.
-
-**What does it not do?** Formative factors, latent interactions, multilevel models, growth-curve templates and ordinal estimators (WLSMV). For PLS-SEM use other software.
-
-**How big should my sample be?** To plan the sample size, see [Powersmith](https://github.com/will21133/powersmith). Semsmith warns below 100 cases or 5 cases per parameter.
-
-**Can I cite it?** See [CITATION.cff](CITATION.cff). Please cite lavaan as well if you use the exported R script.
-
-## Run from source
-
-Node.js 22.18 or later:
+Node.js 22.18 or newer.
 
 ```bash
 git clone https://github.com/will21133/semsmith.git
-cd semsmith
-npm install
-npm run app
+cd semsmith && npm install
+npm run app     # opens in your browser
+npm test
 ```
 
-`npm test` runs the tests. `npm run desktop` builds the Mac app, `npm run desktop:win` the Windows installer (Rust needed). The engine is in `core/` (TypeScript, no dependencies), the local service in `app/`, the MCP server in `mcp/`, the interface in `web/`.
+## How it was made
+
+I am a student and wrote this with a lot of help from AI coding tools; the commit history shows it. The statistics are not taken on trust: every estimator is tested against lavaan.
 
 ## Related tools
 
@@ -118,4 +82,4 @@ From the same author, all free and open source ([website](https://will21133.gith
 
 ## Licence
 
-GPL-3.0-or-later.
+GPL-3.0-or-later. To cite Semsmith, use the [citation file](CITATION.cff).

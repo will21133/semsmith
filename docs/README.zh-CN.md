@@ -1,16 +1,47 @@
-# Semsmith：免费开源的结构方程模型软件（Amos 替代品）
+# Semsmith
 
-在 Mac 和 Windows 上画路径图做结构方程模型（SEM），估计值和拟合指标立刻显示。结果与 R 的 lavaan 一致，并自带 MCP 服务器，可以让 AI 助手和你一起分析。
+给不想写代码的人用的结构方程模型软件。把模型画出来，估计值和拟合指标就直接显示在图上。免费，Mac 和 Windows 都能用。
 
-[下载](https://github.com/will21133/semsmith/releases/latest) · [English](../README.md)
+[**下载**](https://github.com/will21133/semsmith/releases/latest) · [English](../README.md)
 
-![Semsmith 界面](images/screenshot.jpg)
+![带估计值的路径图、可以放进论文的结果文字、三个模型的比较](images/demo-zh.gif)
 
-## 为什么做它
+Amos 几十年来都是这么做的，但只有 Windows 版，还要按年付费。免费的 lavaan 很好，但得会 R。Semsmith 介于两者之间：像 Amos 一样画，按 lavaan 的方法算。
 
-Amos 只有 Windows 版，而且按年租用。免费的 lavaan 很好，但要写 R 代码。Semsmith 让你画图建模，按 lavaan 的方法计算，再给出论文要用的表格、路径图和文字。
+第一个模型只要三步：
 
-## 能做什么
+1. 打开数据：Excel、CSV 或 SPSS，每人一行。
+2. 勾选一个量表的题目，点“新建潜变量”。每个量表做一次。
+3. 在潜变量之间拖出箭头。
+
+画箭头之前先看测量模型。题目测得不准，路径就没有意义；“结果”页有载荷、信度、AVE 和 HTMT 可以检查。做中介就打开自助法，看间接效应的置信区间。
+
+## 和 lavaan 的数字一致
+
+测试拿经典数据（Holzinger & Swineford 1939、Bollen 的政治民主数据等）在两个程序里各跑一遍：参数和标准误相差不超过 0.0002，χ² 不超过 0.001。[生成参考值的脚本](../tests/fixtures/make_reference.R)就在仓库里，可以自己重跑。还没有直接和 Amos 对过数；Amos 算 χ² 用 N − 1，在“估计方法”里可以选。
+
+## 做不了的
+
+PLS-SEM、形成型潜变量、潜变量交互、多层模型，以及有序题目的 WLSMV。打不开 `.amw` 文件。JASP 和 jamovi 也是免费的；愿意写几行代码的话，lavaan 几乎什么都能做，Semsmith 可以导出 R 脚本帮你过渡。
+
+## 安装
+
+在[下载页](https://github.com/will21133/semsmith/releases/latest)选文件：M 系列芯片的 Mac 用 `arm64.dmg`，Intel 的 Mac 用 `x86_64.dmg`，Windows 10 / 11 用 `x64-setup.exe`。
+
+第一次打开时系统会警告，因为我没有买开发者证书。Mac 请到“系统设置 → 隐私与安全性”点“仍要打开”；Windows 点“更多信息 → 仍要运行”。安装包由 [GitHub Actions](https://github.com/will21133/semsmith/actions) 用这里的代码公开构建。不用联网，不用注册。
+
+## 配合 AI 助手
+
+如果你在用 Claude 这类支持 MCP 的助手，它可以和你一起建模、检查。它只看得到变量名和汇总统计，看不到每一行数据；数字由 Semsmith 计算，不是语言模型编的。[怎么连接](ai-assistants.zh-CN.md)。不用 AI 也不影响任何功能。
+
+## 常见问题
+
+**李克特量表可以用吗？** 可以，按连续变量处理，和 Amos 一样。偏态明显时请用稳健 ML 或自助法。暂不支持 WLSMV。
+
+**能打开 .amw 文件吗？** 不能，请重新画一遍，或用语法输入。
+
+<details>
+<summary><b>完整功能清单</b></summary>
 
 - **画图或写语法**：左边勾选一个量表的题目，点“新建潜变量”；从一个变量拖到另一个就画出路径。也可以直接写 lavaan 语法，两边同步。
 - **模型**：验证性因子分析（CFA）、二阶因子、路径分析、中介（并行、链式）、完整 SEM、等值约束、自定义参数（如 `ab := a*b`）。
@@ -28,41 +59,22 @@ Amos 只有 Windows 版，而且按年租用。免费的 lavaan 很好，但要�
 
 离线可用，数据只留在你的电脑上。
 
-## 安装
+</details>
 
-在[发布页](https://github.com/will21133/semsmith/releases/latest)下载：苹果芯片选 `arm64.dmg`，Intel Mac 选 `x86_64.dmg`，Windows 选 `x64-setup.exe`。应用没有付费签名：Mac 第一次打开时到“系统设置 → 隐私与安全性”点“仍要打开”；Windows 点“更多信息 → 仍要运行”。
+## 从源码运行
 
-## 三步画出第一个模型
+需要 Node.js 22.18 或更新版本。
 
-1. **打开数据**（或点“试试示例”）：每人一行，第一行是变量名。
-2. **新建潜变量**：左边勾选一个量表的题目，点“新建潜变量”，改名字。每个量表重复一次。
-3. **画路径**：把鼠标移到潜变量上，拖动箭头到另一个。右边看拟合，“结果”页有表格和可以放进论文的文字。
+```bash
+git clone https://github.com/will21133/semsmith.git
+cd semsmith && npm install
+npm run app     # 在浏览器里打开
+npm test
+```
 
-做中介分析时，在“自助法”里选 5000 次。
+## 怎么做出来的
 
-## 和 AI 助手一起用（MCP）
-
-在应用里点“连接 AI”，复制配置到 Claude 等助手。然后可以说：
-
-> 用 ~/Downloads/survey.sav 建一个 Semsmith 项目。信任由 T1–T4 测量，满意度由 S1–S3 测量，忠诚度由 L1–L3 测量。先检查测量模型。
-
-> 满意度是否中介了信任对忠诚度的影响？用 5000 次自助抽样，并写出结果段落。
-
-数字都由 Semsmith 的引擎算出，不是语言模型编的。AI 只能看到变量名、汇总统计和结果，看不到每一行数据。
-
-## 准确性
-
-测试把 Semsmith 与 **lavaan 0.7** 在经典数据上逐项比较（Holzinger & Swineford 1939、Bollen 政治民主等）：参数和标准误相差不超过 0.0002，χ² 不超过 0.001，拟合指标不超过 0.0001。
-
-## 常见问题
-
-**数字会和 Amos 一样吗？** 默认与 lavaan 相同。Amos 计算 χ² 时用 N − 1，在“估计方法”里选“N − 1”即可。
-
-**李克特量表可以用吗？** 可以，按连续变量处理，和 Amos 一样。偏态明显时请用稳健 ML 或自助法。暂不支持 WLSMV。
-
-**能打开 .amw 文件吗？** 不能，请重新画一遍，或用语法输入。
-
-**不支持什么？** 形成型潜变量、潜变量交互、多层模型、PLS-SEM。
+我是学生，开发时大量借助了 AI 编程工具，提交记录里都看得到。统计部分不靠“相信我”：每种估计方法都和 lavaan 对照测试。
 
 ## 相关工具
 
@@ -70,4 +82,4 @@ Amos 只有 Windows 版，而且按年租用。免费的 lavaan 很好，但要�
 
 ## 许可证
 
-GPL-3.0-or-later。
+[GPL-3.0](../LICENSE)。引用请用[这个文件](../CITATION.cff)。
