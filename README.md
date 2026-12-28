@@ -1,4 +1,4 @@
-# Semsmith
+# Semsmith: structural equation models you draw
 
 Structural equation models for people who do not want to write code. Draw the model, and the estimates and fit appear on it. Free, for Mac and Windows.
 
