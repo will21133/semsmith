@@ -16,13 +16,15 @@ A first model takes three steps:
 
 Look at the measurement model before the arrows. If the items do not measure what they should, the paths mean nothing, and the *Results* page tells you so with loadings, reliability, AVE and HTMT. For mediation, switch on the bootstrap and read the interval of the indirect effect.
 
+Is an effect stronger for some people than for others? The page *Moderation* answers that with the regressions known from the PROCESS macro for SPSS: interaction, simple slopes with a plot, Johnson–Neyman region, and moderated mediation with its index.
+
 ## Same numbers as lavaan
 
-The tests run classic data sets (Holzinger and Swineford 1939, Bollen's democracy data and others) through both programs. Estimates and standard errors agree within 0.0002, χ² within 0.001. [The script that makes the reference values](tests/fixtures/make_reference.R) is here, so you can repeat it. It has not been compared with Amos directly; Amos uses N − 1 for χ², which you can choose under *Estimation*.
+The tests run classic data sets (Holzinger and Swineford 1939, Bollen's democracy data and others) through both programs. Estimates and standard errors agree within 0.0002, χ² within 0.001. [The script that makes the reference values](tests/fixtures/make_reference.R) is here, so you can repeat it. It has not been compared with Amos directly; Amos uses N − 1 for χ², which you can choose under *Estimation*. The moderation page is [checked against statsmodels](tests/fixtures/make_process_reference.py); it has not been compared with PROCESS itself.
 
 ## What it cannot do
 
-PLS-SEM, formative factors, latent interactions, multilevel models, WLSMV for ordinal items. It cannot open `.amw` files. JASP and jamovi are free as well, and lavaan can do nearly everything if you are willing to write a few lines; Semsmith exports an R script to help you cross over.
+PLS-SEM, formative factors, latent interactions (moderation works with scale scores, and with one moderator), serial mediators together with a moderator, multilevel models, WLSMV for ordinal items. It cannot open `.amw` files. JASP and jamovi are free as well, and lavaan can do nearly everything if you are willing to write a few lines; Semsmith exports an R script to help you cross over.
 
 ## Install
 
@@ -51,6 +53,7 @@ If you use Claude or another assistant that supports MCP, it can build and check
 - **Fit**: χ², CFI, TLI, RMSEA with 90% CI and *p* of close fit, SRMR, GFI, NFI, AIC, BIC, with the usual cut-offs marked as what they are: conventions.
 - **Scale quality**: Cronbach's α, composite reliability (CR), AVE, Fornell–Larcker, HTMT.
 - **Groups**: do the paths differ between, say, men and women? Every path is compared, as well as all of them together.
+- **Moderation, mediation, moderated mediation** with scale scores: ΔR² of the interaction, simple slopes at −1 SD, mean and +1 SD or for both groups, Johnson–Neyman region, conditional indirect effects and the index of moderated mediation with bootstrap intervals, control variables, robust standard errors (HC3).
 - **Measurement invariance** across groups (configural, metric, scalar, strict) with ΔCFI and ΔRMSEA, and factor mean differences.
 - **Model comparison** with χ² difference tests for nested models; modification indices; residual correlations.
 - **Honest warnings** in plain language: not identified, not converged, negative variances, factors that cannot be told apart, small samples, rows lost to missing values, missing-value codes left in the data, reversed items, unusual rows (Mahalanobis distance), non-normal data.

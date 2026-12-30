@@ -27,6 +27,7 @@ Then ask, for example:
 | `effects` | Direct, indirect, specific and total effects with intervals |
 | `modification_indices`, `reliability` | Where the model misfits; α, CR, AVE, HTMT |
 | `compare_models`, `test_invariance`, `compare_paths` | χ² differences, AIC, BIC; invariance across groups; do paths differ between groups |
+| `moderation` | Moderation, mediation and moderated mediation with scale scores |
 | `report`, `export` | Journal-style text and tables; Word, Excel, R, SVG |
 
 The assistant receives variable names, summary statistics and results, never the rows of your data.

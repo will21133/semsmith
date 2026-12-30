@@ -1,7 +1,7 @@
 // The project: variables on the left, model tabs, the diagram and its results.
 import { Boundary } from './Boundary.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Undo2, Redo2, Download, Plus, Search, Languages, Home as HomeIcon, Network, Table2, GitCompareArrows, Users, Database, Code2, X, FileUp, Circle, Plug, Bot } from 'lucide-react';
+import { ChevronDown, Undo2, Redo2, Download, Plus, Search, Languages, Home as HomeIcon, Network, Table2, GitCompareArrows, Users, Database, Code2, Shuffle, X, FileUp, Circle, Plug, Bot } from 'lucide-react';
 import { emptyModel, newId, type Change, type Data, type Model, type Options, type Project } from '../../core/model.ts';
 import { suspectCodes } from '../../core/sample.ts';
 import { DEFAULT_DIAGRAM, diagramSvg, type DiagramOptions } from '../../core/diagram.ts';
@@ -16,11 +16,12 @@ import { Canvas, type Tool } from './Canvas.tsx';
 import { Inspector } from './Inspector.tsx';
 import { Engine, modelKey, useFit, type Fitted } from './analysis.ts';
 import { ComparePage, DataPage, GroupsPage, ResultsPage, SyntaxPage } from './Pages.tsx';
+import { ModerationPage } from './Moderation.tsx';
 import { MatrixDialog, type PendingMatrix } from './MatrixDialog.tsx';
 import * as E from './edit.ts';
 import { DesktopLink, ONLINE } from './online.tsx';
 
-type View = 'diagram' | 'results' | 'compare' | 'groups' | 'data' | 'syntax';
+type View = 'diagram' | 'results' | 'process' | 'compare' | 'groups' | 'data' | 'syntax';
 
 export interface Ctx {
   s: ProjectState;
@@ -247,6 +248,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
     { id: 'results', label: L('Results', '结果'), icon: <Table2 size={14} /> },
     { id: 'compare', label: L('Compare models', '模型比较'), icon: <GitCompareArrows size={14} /> },
     { id: 'groups', label: L('Groups', '多组比较'), icon: <Users size={14} /> },
+    { id: 'process', label: L('Moderation', '调节和中介'), icon: <Shuffle size={14} /> },
     { id: 'data', label: L('Data', '数据'), icon: <Database size={14} /> },
     { id: 'syntax', label: L('Syntax', '语法'), icon: <Code2 size={14} /> },
   ];
@@ -312,6 +314,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           {(view === 'diagram' || view === 'results' || view === 'groups' || view === 'syntax') && <ModelBar p={p} m={m} apply={apply} pick={(id) => (setMid(id), select(new Set()))} dialog={dialog} />}
           <div className="view">
             <Boundary key={`${view}${m?.id}`}>
+            {view === 'process' && <ModerationPage ctx={ctx} />}
             {view === 'diagram' && m && (
               <div className="diagram-view">
                 <div className="canvas-wrap">

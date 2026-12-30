@@ -169,7 +169,7 @@ function Residuals({ r }: { r: Result }) {
   );
 }
 
-const Empty = ({ text }: { text: string }) => (
+export const Empty = ({ text }: { text: string }) => (
   <div className="empty-view">
     <p className="muted">{text}</p>
   </div>

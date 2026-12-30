@@ -1825,3 +1825,92 @@ tr:hover .icon-btn.hover,
   padding: 16px 24px 20px;
   text-align: center;
 }
+
+/* ---------- Moderation ---------- */
+.proc-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px 20px;
+  margin: 14px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.proc-role {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.proc-role > span:first-child {
+  font-weight: 600;
+}
+.proc-role small:empty {
+  display: none;
+}
+.proc-role select {
+  width: 100%;
+}
+.proc-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 4px 3px 9px;
+  border-radius: 5px;
+  background: var(--accent-weak);
+}
+.proc-chip button {
+  display: flex;
+  padding: 3px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.proc-items {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 14px;
+  max-height: 300px;
+  overflow: auto;
+}
+.proc-text {
+  position: relative;
+  max-width: 860px;
+  margin: 0 0 16px;
+  padding: 12px 44px 6px 16px;
+  border-left: 3px solid var(--accent);
+  background: var(--panel);
+  line-height: 1.65;
+  user-select: text;
+}
+.proc-text .icon-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.proc-plots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.proc-plots figure {
+  position: relative;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+.proc-plots .menu-wrap {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.proc-plots svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}

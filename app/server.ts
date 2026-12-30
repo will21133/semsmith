@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { join, normalize, extname, sep, basename, dirname } from 'node:path';
-import { APP_VERSION, FILE_EXT, UserError, emptyProject, parseProject, changeSchema, findModel, type Change } from '../core/model.ts';
+import { APP_VERSION, FILE_EXT, UserError, emptyModel, emptyProject, parseProject, changeSchema, findModel, type Change } from '../core/model.ts';
 import { exampleProject } from '../core/example.ts';
 import { Store, APP_ROOT } from './store.ts';
 import { importData, decodeText } from './importers.ts';
@@ -230,7 +230,7 @@ export function makeServer(store: Store, port: number) {
         const p = store.read(m[1]);
         if (['docx', 'xlsx', 'report-txt'].includes(kind) && !b.result) throw new UserError('Run the model first.', '请先运行模型。');
         const png = b.png && typeof b.png === 'object' ? { data: b64(b.png.data, 'image'), w: Number(b.png.w) || 800, h: Number(b.png.h) || 600 } : undefined;
-        const r = makeExport(p, findModel(p, b.model ? String(b.model) : undefined), kind, { lang: lang(b), result: b.result, invariance: b.invariance, paths: b.paths, diagram: b.diagram, png });
+        const r = makeExport(p, /^process/.test(kind) && !p.models.length ? emptyModel() : findModel(p, b.model ? String(b.model) : undefined), kind, { lang: lang(b), result: b.result, process: b.process, plots: Array.isArray(b.plots) ? b.plots.slice(0, 20).map((x: any) => ({ data: b64(x.data, 'image'), w: Number(x.w) || 560, h: Number(x.h) || 380 })) : undefined, invariance: b.invariance, paths: b.paths, diagram: b.diagram, png });
         return saveFile(r.fileName, r.data);
       },
     ],

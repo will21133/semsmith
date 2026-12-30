@@ -1,5 +1,7 @@
 // Semsmith MCP server: structural equation modelling for AI assistants.
 // The assistant writes the model as lavaan syntax; Semsmith estimates it and the user sees the same diagram and results in the app.
+import { choices, processSchema, runProcess, type Variable } from '../core/process.ts';
+import { pathName, processText } from '../core/processReport.ts';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -27,8 +29,8 @@ export function createMcpServer(store: Store): McpServer {
     { name: 'semsmith', version: APP_VERSION },
     {
       instructions: `Semsmith does structural equation modelling like Amos or lavaan: confirmatory factor analysis (CFA), path analysis, mediation, full SEM, model comparison and measurement invariance.
-Flow: create_project or list_projects → import_data (a .csv, .xlsx or SPSS .sav file the user names) or import_covariance → describe_data → set_model with lavaan syntax → fit_model → modification_indices, effects, reliability, compare_models, test_invariance as needed → report or export. The user sees the same project, diagram and numbers in the Semsmith app.
-Model syntax (lavaan; put names with spaces in double quotes): "F =~ x1 + x2 + x3" factor measured by items; "Y ~ X + M" regression; "x1 ~~ x2" (residual) covariance; "a*X" labels a path, equal labels make paths equal; "1*x" fixes; "ab := a*b" defines a parameter. Semsmith fixes the first loading of each factor at 1, estimates residual variances, and lets exogenous variables covary, so do not write those. Residuals of final outcomes are not correlated unless you write it (lavaan's sem() would add it). Intercepts, thresholds, interactions (x:z) and formative factors are not supported.
+Flow: create_project or list_projects → import_data (a .csv, .xlsx or SPSS .sav file the user names) or import_covariance → describe_data → set_model with lavaan syntax → fit_model → modification_indices, effects, reliability, compare_models, test_invariance, moderation as needed → report or export. The user sees the same project, diagram and numbers in the Semsmith app.
+Model syntax (lavaan; put names with spaces in double quotes): "F =~ x1 + x2 + x3" factor measured by items; "Y ~ X + M" regression; "x1 ~~ x2" (residual) covariance; "a*X" labels a path, equal labels make paths equal; "1*x" fixes; "ab := a*b" defines a parameter. Semsmith fixes the first loading of each factor at 1, estimates residual variances, and lets exogenous variables covary, so do not write those. Residuals of final outcomes are not correlated unless you write it (lavaan's sem() would add it). Intercepts, thresholds, interactions (x:z) and formative factors are not supported in models; for moderation and moderated mediation use the tool moderation, which works with scale scores.
 Good practice: check the measurement model (CFA) before structural paths; report χ², df, CFI, TLI, RMSEA with its interval and SRMR, never one index alone; do not chase modification indices without theory, and tell the user when a model was changed after seeing the data; use bootstrap intervals (2000–5000) for indirect effects; results do not prove causality. If the solution did not converge, is not identified or has negative variances, say so and do not interpret it.
 Only summary statistics are returned, never the rows of the data.`,
     },
@@ -643,14 +645,57 @@ Only summary statistics are returned, never the rows of the data.`,
   );
 
   server.registerTool(
+    'moderation',
+    {
+      description: 'Moderation, mediation and moderated mediation with regressions on scale scores, like the PROCESS macro (its models 1, 4, 5, 7, 8, 14, 15, 58, 59): interaction test and ΔR², simple slopes at −1 SD, mean, +1 SD (or at both values of a two-valued moderator), Johnson–Neyman region, conditional indirect effects and the index of moderated mediation with percentile bootstrap intervals. A variable is a column, a factor of a model (mean of its items), or "Name = item1 + item2 + item3" (mean of these items). The choice is kept in the project, and the user sees the same analysis with plots on the page “Moderation”. For latent moderation by groups use compare_paths.',
+      inputSchema: {
+        project,
+        x: z.string().describe('Predictor'), y: z.string().describe('Outcome'),
+        w: z.string().optional().describe('Moderator'),
+        mediators: z.array(z.string()).max(6).optional().describe('Parallel mediators'),
+        moderated_paths: z.array(z.enum(['x_to_m', 'm_to_y', 'x_to_y'])).min(1).optional().describe('Which paths W changes. Default: x_to_y without mediators, x_to_m with them'),
+        covariates: z.array(z.string()).max(20).optional(),
+        center: z.boolean().optional().describe('Mean-centre before multiplying (default true)'),
+        robust: z.boolean().optional().describe('HC3 standard errors'),
+        resamples: z.number().int().min(100).max(20000).optional().describe('Bootstrap resamples, default 5000'),
+      },
+    },
+    wrap((a: { project: string; x: string; y: string; w?: string; mediators?: string[]; moderated_paths?: string[]; covariates?: string[]; center?: boolean; robust?: boolean; resamples?: number }) => {
+      const { id, p } = open(a.project);
+      const list = choices(p), cols = variables(p);
+      const find = (s: string): Variable => {
+        const own = s.match(/^\s*(.+?)\s*=\s*(.+)$/);
+        if (own) return { name: own[1], items: own[2].split('+').map((x) => x.trim()).filter(Boolean) };
+        const hit = list.find((v) => v.name === s) ?? list.find((v) => v.name.toLowerCase() === s.trim().toLowerCase());
+        if (!hit) throw new UserError(`No column or factor “${s}”.${close(s, [...list.map((v) => v.name), ...cols]).length ? ` Did you mean ${close(s, [...list.map((v) => v.name), ...cols]).join(', ')}?` : ''}`);
+        return hit;
+      };
+      const short = { x_to_m: 'a', m_to_y: 'b', x_to_y: 'c' } as const;
+      const spec = processSchema.parse({ x: find(a.x), y: find(a.y), m: (a.mediators ?? []).map(find), w: a.w ? find(a.w) : undefined, covariates: (a.covariates ?? []).map(find), on: a.moderated_paths ? a.moderated_paths.map((k) => short[k as keyof typeof short]) : a.mediators?.length ? ['a'] : ['c'], center: a.center ?? true, robust: a.robust ?? false, boot: a.resamples ?? 5000 });
+      const r = runProcess(p, spec);
+      store.change(id, { set: { options: { ...p.options, process: spec } } });
+      const f = (s: { b: number; se: number; p: number; lo: number; hi: number }) => ({ b: r3(s.b), se: r3(s.se), p: rp(s.p), ci: [r3(s.lo), r3(s.hi)] });
+      const place = (q: { w: number | null; label: string | null }) => (q.w === null ? {} : { w: r3(q.w), ...(q.label !== 'value' ? { level: q.label === 'low' ? '-1 SD' : q.label === 'high' ? '+1 SD' : 'mean' } : {}) });
+      return {
+        n: r.n, rows_dropped: r.dropped || undefined,
+        reading: processText(r, 'en'),
+        equations: r.equations.map((e) => ({ outcome: e.outcome, r2: r3(e.r2), coefficients: e.coefs.map((c) => ({ name: c.name || '(constant)', ...f(c) })), ...(e.added.length ? { interactions_add: e.added.map((x) => ({ term: x.term, delta_r2: r3(x.dr2, 4), p: rp(x.p) })) } : {}) })),
+        ...(r.moderation.length ? { simple_slopes: r.moderation.map((m) => ({ path: pathName(m), slopes: m.slopes.map((s) => ({ ...place(s), ...f(s) })), johnson_neyman_boundaries: m.jn.map((q) => r3(q.w)) })) } : {}),
+        ...(r.indirect.length ? { indirect: r.indirect.map((q) => ({ via: q.via || 'total', ...place(q), estimate: r3(q.est, 4), boot_ci: [r3(q.lo, 4), r3(q.hi, 4)] })), index_of_moderated_mediation: r.index.length ? r.index.map((q) => ({ via: q.via, kind: q.kind, estimate: r3(q.est, 4), boot_ci: [r3(q.lo, 4), r3(q.hi, 4)] })) : undefined } : {}),
+      };
+    }),
+  );
+
+  server.registerTool(
     'export',
     {
-      description: 'Save a file to the export folder (Downloads by default) and return its path: docx (report and tables), xlsx (all tables), report-txt, syntax (lavaan), r (an R script that reproduces the analysis), svg (the path diagram), project.',
+      description: 'Save a file to the export folder (Downloads by default) and return its path: docx (report and tables), xlsx (all tables), report-txt, syntax (lavaan), r (an R script that reproduces the analysis), svg (the path diagram), project, process-docx and process-xlsx (the last moderation analysis).',
       inputSchema: { project, model, kind: z.enum(EXPORT_KINDS as [string, ...string[]]), language: z.enum(['en', 'zh']).optional(), group: z.string().optional().describe('docx, xlsx: also include the comparison of groups by this column (invariance and paths)') },
     },
     wrap(({ project, model, kind, language, group }: { project: string; model?: string; kind: string; language?: 'en' | 'zh'; group?: string }) => {
       const { id, p } = open(project);
-      const m = kind === 'project' && !p.models.length ? emptyProject().models[0] : findModel(p, model);
+      const m = (kind === 'project' || kind.startsWith('process')) && !p.models.length ? emptyProject().models[0] : findModel(p, model);
+      const analysis = kind.startsWith('process') ? (p.options.process ? runProcess(p, p.options.process) : undefined) : undefined;
       const need = ['docx', 'xlsx', 'report-txt', 'svg'].includes(kind);
       let result: Result | undefined;
       try {
@@ -658,7 +703,7 @@ Only summary statistics are returned, never the rows of the data.`,
       } catch (e) {
         if (kind !== 'svg') throw e;
       }
-      const f = makeExport(p, m, kind as (typeof EXPORT_KINDS)[number], { lang: language ?? 'en', result, ...(group && need && kind !== 'svg' ? { ...(m.edges.some((e) => e.kind === 'load') ? { invariance: invariance(p, m, group) } : {}), ...(m.edges.some((e) => e.kind === 'reg' && e.fixed === undefined) ? { paths: comparePaths(p, m, group) } : {}) } : {}) });
+      const f = makeExport(p, m, kind as (typeof EXPORT_KINDS)[number], { lang: language ?? 'en', result, process: analysis, ...(group && need && kind !== 'svg' ? { ...(m.edges.some((e) => e.kind === 'load') ? { invariance: invariance(p, m, group) } : {}), ...(m.edges.some((e) => e.kind === 'reg' && e.fixed === undefined) ? { paths: comparePaths(p, m, group) } : {}) } : {}) });
       const s = saveFile(f.fileName, f.data);
       return { saved: s.path, ...(kind === 'docx' ? { note: 'The Word file made here has no picture; exporting from the app adds the path diagram.' } : {}) };
     }),

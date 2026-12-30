@@ -4,6 +4,7 @@ import type { Data, Model, Options, Project } from '../../core/model.ts';
 import type { Result } from '../../core/results.ts';
 import type { Invariance } from '../../core/invariance.ts';
 import type { PathComparison } from '../../core/groups.ts';
+import type { ProcessResult, ProcessSpec } from '../../core/process.ts';
 import type { Reply, Request } from './worker.ts';
 
 type Done = Extract<Reply, { ok: true }>;
@@ -60,6 +61,9 @@ export class Engine {
   }
   paths(data: Data | null, model: Model, options: Options, group: string): Promise<PathComparison> {
     return this.send(data, (id) => ({ type: 'paths', id, model, options, group })).then((r) => r.paths!);
+  }
+  process(data: Data | null, spec: ProcessSpec, options: Options): Promise<ProcessResult> {
+    return this.send(data, (id) => ({ type: 'process', id, spec, options })).then((r) => r.process!);
   }
   invariance(data: Data | null, model: Model, options: Options, group: string): Promise<Invariance> {
     return this.send(data, (id) => ({ type: 'invariance', id, model, options, group })).then((r) => r.invariance!);

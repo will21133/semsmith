@@ -1,5 +1,7 @@
 // Files for the researcher: tables in Word and Excel, report text, lavaan syntax, an R script and the diagram.
-import { APP_VERSION, FILE_EXT, type Model, type Project } from '../core/model.ts';
+import { processTables, processText, processTitle } from '../core/processReport.ts';
+import type { ProcessResult } from '../core/process.ts';
+import { UserError, APP_VERSION, FILE_EXT, type Model, type Project } from '../core/model.ts';
 import type { Result } from '../core/results.ts';
 import { reportText, tables, rScript, compareTable, compareText, invarianceTable, invarianceText, pathsTable, pathsText, safeNames, meansTable, type Table } from '../core/report.ts';
 import { writeSyntax } from '../core/syntax.ts';
@@ -196,8 +198,8 @@ export function writeDocx(blocks: Block[], lang: Lang): Buffer {
 
 // ---------- One entry point for the interface and the MCP server ----------
 
-export type ExportKind = 'docx' | 'xlsx' | 'report-txt' | 'syntax' | 'r' | 'svg' | 'project';
-export const EXPORT_KINDS: ExportKind[] = ['docx', 'xlsx', 'report-txt', 'syntax', 'r', 'svg', 'project'];
+export type ExportKind = 'process-docx' | 'process-xlsx' | 'docx' | 'xlsx' | 'report-txt' | 'syntax' | 'r' | 'svg' | 'project';
+export const EXPORT_KINDS: ExportKind[] = ['process-docx', 'process-xlsx', 'docx', 'xlsx', 'report-txt', 'syntax', 'r', 'svg', 'project'];
 
 export interface ExportInput {
   lang: Lang;
@@ -206,6 +208,9 @@ export interface ExportInput {
   invariance?: Invariance;
   paths?: PathComparison;
   diagram?: DiagramOptions;
+  /** Moderation analysis, for process-docx and process-xlsx, and its plots */
+  process?: ProcessResult;
+  plots?: { data: Buffer; w: number; h: number }[];
   /** The diagram as PNG for the Word file */
   png?: { data: Buffer; w: number; h: number };
 }
@@ -238,6 +243,15 @@ export function makeExport(p: Project, m: Model, kind: ExportKind, o: ExportInpu
   const all: (Table & { before?: string })[] = o.result ? [...tables(o.result, lang), ...(o.invariance ? [{ ...invarianceTable(o.invariance, lang), before: invarianceText(o.invariance, lang) }, ...(meansTable(o.invariance, lang) ? [meansTable(o.invariance, lang)!] : [])] : []), ...(o.paths ? [{ ...pathsTable(o.paths, lang), before: pathsText(o.paths, lang) }] : []), ...others(p, m, o)] : [];
   const stamp = L(lang, `Semsmith ${APP_VERSION}, ${today()}`, `Semsmith ${APP_VERSION}，${today()}`);
   switch (kind) {
+    case 'process-docx':
+    case 'process-xlsx': {
+      if (!o.process) throw new UserError('Run the moderation analysis first.', '请先运行调节分析。');
+      const title = processTitle(o.process, lang), list = processTables(o.process, lang), text = processText(o.process, lang), name = `${p.name} ${title}`;
+      if (kind === 'process-xlsx') return { fileName: `${name}.xlsx`, data: writeXlsx([...list.map((t) => ({ name: t.sheet!, rows: [...t.rows.map((r, i) => (i ? r.map(cell) : r)), ...(t.note ? [[], [t.note]] : [])] })), { name: L(lang, 'Report', '报告'), rows: [[text], [stamp]], widths: [110] }]) };
+      const blocks: Block[] = [{ kind: 'title', text: `${p.name}: ${title}` }, { kind: 'note', text: stamp }, ...text.split('\n\n').map((t) => ({ kind: 'p' as const, text: t })), ...(o.plots ?? []).map((x) => ({ kind: 'image' as const, ...x }))];
+      for (const t of list) blocks.push({ kind: 'h2', text: t.title }, { kind: 'table', rows: t.rows }, ...(t.note ? [{ kind: 'note' as const, text: t.note }] : []));
+      return { fileName: `${name}.docx`, data: writeDocx(blocks, lang) };
+    }
     case 'docx': {
       const blocks: Block[] = [{ kind: 'title', text: `${p.name}: ${m.name}` }, { kind: 'note', text: stamp }, ...reportText(p, m, o.result!, lang).split('\n\n').map((text) => ({ kind: 'p' as const, text }))];
       if (o.png) blocks.push({ kind: 'image', ...o.png }, { kind: 'note', text: L(lang, 'Standardised estimates. * p < .05, ** p < .01, *** p < .001. Dashed: p ≥ .05.', '标准化估计值。* p < .05，** p < .01，*** p < .001。虚线：p ≥ .05。') });

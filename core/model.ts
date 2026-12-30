@@ -1,7 +1,8 @@
 // Project format of Semsmith (.semsmith, JSON) and the changes that can be applied to it.
 import { z } from 'zod';
+import { processSchema } from './processSpec.ts';
 
-export const APP_VERSION = '0.1.7';
+export const APP_VERSION = '0.2.0';
 export const FILE_EXT = '.semsmith';
 
 /** An error whose message is meant for the user (English and Chinese). */
@@ -111,6 +112,8 @@ export const optionsSchema = z.object({
   group: z.string().optional(),
   /** Group the others are compared with */
   refGroup: z.string().optional(),
+  /** Moderation and moderated mediation (page “Moderation”) */
+  process: processSchema.optional(),
 });
 export type Options = z.infer<typeof optionsSchema>;
 

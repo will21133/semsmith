@@ -49,7 +49,7 @@ const CFA = 'visual =~ x1 + x2 + x3\ntextual =~ x4 + x5 + x6\nspeed =~ x7 + x8 +
 
 test('tools are listed with descriptions', async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 19);
+  assert.equal(tools.length, 20);
   for (const t of tools) assert.ok((t.description ?? '').length > 30, t.name);
   assert.match(client.getInstructions() ?? '', /lavaan syntax/);
 });
@@ -239,4 +239,20 @@ test('a misspelt argument is refused, not ignored', async () => {
   const r: any = await client.callTool({ name: 'list_projects', arguments: { nmae: 'x' } });
   assert.ok(r.isError);
   assert.match(r.content[0].text, /nmae/);
+});
+
+test('moderated mediation through the assistant: columns, factors and means of items', async () => {
+  await call('create_project', { name: 'Mod' });
+  await call('import_data', { project: 'Mod', path: join(ROOT, 'tests', 'fixtures', 'mediation.csv') });
+  let r = await call('moderation', { project: 'Mod', x: 'X', y: 'y', w: 'w', mediators: ['m1'], resamples: 300 });
+  assert.equal(r.data.indirect.length, 3);
+  assert.equal(r.data.index_of_moderated_mediation[0].kind, 'index');
+  assert.match(r.data.reading, /Index of moderated mediation = −0\.025/);
+  assert.equal(store.read(store.list().find((x) => x.name === 'Mod')!.id).options.process!.on[0], 'a');
+  r = await call('moderation', { project: 'Mod', x: 'x', y: 'y', w: 'Both = m1 + m2' });
+  assert.equal(r.data.simple_slopes[0].slopes.length, 3);
+  assert.match(r.data.reading, /2 items/);
+  assert.ok(existsSync((await call('export', { project: 'Mod', kind: 'process-docx' })).data.saved));
+  r = await call('moderation', { project: 'Mod', x: 'x', y: 'yy', w: 'w' });
+  assert.match(r.text, /No column or factor “yy”/);
 });
