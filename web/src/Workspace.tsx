@@ -18,6 +18,7 @@ import { Engine, modelKey, useFit, type Fitted } from './analysis.ts';
 import { ComparePage, DataPage, GroupsPage, ResultsPage, SyntaxPage } from './Pages.tsx';
 import { MatrixDialog, type PendingMatrix } from './MatrixDialog.tsx';
 import * as E from './edit.ts';
+import { DesktopLink, ONLINE } from './online.tsx';
 
 type View = 'diagram' | 'results' | 'compare' | 'groups' | 'data' | 'syntax';
 
@@ -274,9 +275,9 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
         </button>
         <span className={`save-status ${s.status}`}>{s.status === 'saving' ? L('Saving…', '保存中…') : s.status === 'error' ? t('saveFailed') : L('Saved', '已保存')}</span>
         <span className="spacer" />
-        <button type="button" className="btn ghost" onClick={() => dialog(<AIDialog onClose={() => dialog(null)} />)}>
+        {ONLINE ? <DesktopLink app="semsmith" className="btn ghost" size={14} /> : (<button type="button" className="btn ghost" onClick={() => dialog(<AIDialog onClose={() => dialog(null)} />)}>
           <Plug size={14} /> {L('Connect AI', '连接 AI')}
-        </button>
+        </button>)}
         <Menu
           align="right"
           trigger={(open) => (

@@ -5,6 +5,8 @@ import { makeServer } from './server.ts';
 const PORT = Number(process.env.SEMSMITH_PORT || 5688);
 const store = new Store();
 const server = makeServer(store, PORT);
+// A calculation can keep the service busy for longer than the usual five seconds; a connection closed in that moment would lose a request
+server.keepAliveTimeout = 0;
 server.on('error', (e: any) => {
   if (e.code === 'EADDRINUSE') console.error(`Port ${PORT} is in use. Semsmith may already be running: http://127.0.0.1:${PORT}`);
   else console.error(e);

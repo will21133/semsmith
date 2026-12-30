@@ -2,7 +2,7 @@
 
 给不想写代码的人用的结构方程模型软件。把模型画出来，估计值和拟合指标就直接显示在图上。免费，Mac 和 Windows 都能用。
 
-[**下载**](https://github.com/will21133/semsmith/releases/latest) · [English](../README.md)
+[**在线使用**](https://will21133.github.io/semsmith/online/?lang=zh) · [**下载**](https://github.com/will21133/semsmith/releases/latest) · [English](../README.md)
 
 ![带估计值的路径图、可以放进论文的结果文字、三个模型的比较](images/demo-zh.gif)
 

@@ -2,7 +2,7 @@
 
 Structural equation models for people who do not want to write code. Draw the model, and the estimates and fit appear on it. Free, for Mac and Windows.
 
-[**Download**](https://github.com/will21133/semsmith/releases/latest) · [中文](docs/README.zh-CN.md)
+[**Use it in the browser**](https://will21133.github.io/semsmith/online/) · [**Download**](https://github.com/will21133/semsmith/releases/latest) · [中文](docs/README.zh-CN.md)
 
 ![A path diagram with estimates, the results as text for a paper, and three models compared](docs/images/demo.gif)
 
