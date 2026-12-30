@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { choices, processSchema, runProcess, type ProcessSpec } from '../core/process.ts';
+import { slopesPlot } from '../core/processReport.ts';
 import { emptyProject, type Project } from '../core/model.ts';
 import { exampleProject } from '../core/example.ts';
 
@@ -73,4 +74,16 @@ test('what cannot be calculated is explained', () => {
   const d = project.data as any, same = { ...project, data: { ...d, columns: [...d.columns, { name: 'k', values: d.columns[0].values.map(() => 3) }, { name: 'x2', values: d.columns.find((c: any) => c.name === 'x').values.map((q: number) => 2 * q + 1) }] } } as Project;
   assert.throws(() => run({ w: v('k') }, same), /same value/);
   assert.throws(() => run({ w: v('w'), covariates: [v('x2')] }, same), /depend on each other/);
+});
+
+test('the plot: names of any length stay inside the picture and apart from each other', () => {
+  const two = { ...project, data: { ...(project.data as any), columns: (project.data as any).columns } } as Project;
+  for (const name of ['w', '社会支持', '领导与员工之间的关系质量（自评）', 'Perceived organisational support (self-rated)']) for (const lang of ['zh', 'en'] as const) {
+    const r = run({ w: { name, items: ['w'] } }, two), svg = slopesPlot(r, r.moderation[0], lang);
+    const [, w, h] = svg.match(/width="(\d+)" height="(\d+)"/)!.map(Number);
+    const marks = [...svg.matchAll(/<line x1="([\d.]+)" x2="[\d.]+" y1="([\d.]+)"[^>]*stroke-width="2"[^>]*\/><text x="([\d.]+)" y="([\d.]+)" >([^<]*)</g)].map((m) => ({ x: +m[1], y: +m[4], to: +m[3] + [...m[5]].length * 6 }));
+    assert.equal(marks.length, 3, svg.slice(-700));
+    for (const m of marks) assert.ok(m.x >= 0 && m.to <= w && m.y < h, `${name} ${JSON.stringify(m)}`);
+    marks.slice(1).forEach((m, i) => assert.ok(m.y > marks[i].y || m.x > marks[i].to, name));
+  }
 });

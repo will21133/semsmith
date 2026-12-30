@@ -101,7 +101,15 @@ export function processTables(r: ProcessResult, lang: Lang): Table[] {
 
 /** Simple slopes as a plot: one line for each value of W. */
 export function slopesPlot(r: ProcessResult, q: Moderation, lang: Lang): string {
-  const zh = lang === 'zh', w = 560, h = 380, box = { l: 70, r: 20, t: 18, b: 92 }, W = w - box.l - box.r, H = h - box.t - box.b;
+  const zh = lang === 'zh', w = 560;
+  // Legend: entries side by side, in a second or third row when the names are long
+  const wide = (t: string) => [...t].reduce((a, c) => a + (c > '\u2e7f' ? 13 : /[A-Z−+=%MW]/.test(c) ? 8.7 : 7), 0), cutName = [...r.names.w!].length > 24 ? [...r.names.w!].slice(0, 23).join('') + '…' : r.names.w!;
+  const names = q.lines.map((l) => `${cutName}${{ low: zh ? '低（−1 SD）' : ' low (−1 SD)', mean: zh ? '中（均值）' : ' mean', high: zh ? '高（+1 SD）' : ' high (+1 SD)', value: ` = ${num(l.w, 2)}` }[l.label]}`);
+  const spots: { x: number; row: number }[] = [];
+  let [x0, rows] = [0, 1];
+  for (const n of names) { const k = 32 + wide(n); if (x0 && x0 + k > w - 40) { x0 = 0; rows++; } spots.push({ x: x0, row: rows - 1 }); x0 += k + 22; }
+  for (let i = 0; i < rows; i++) { const l = spots.filter((v) => v.row === i), k = l.at(-1)!.x + 32 + wide(names[spots.indexOf(l.at(-1)!)]); for (const v of l) v.x += Math.max(12, (w - k) / 2); }
+  const h = 361 + rows * 19, box = { l: 70, r: 20, t: 18, b: 73 + rows * 19 }, W = w - box.l - box.r, H = h - box.t - box.b;
   const all = q.lines.flatMap((l) => l.y), lo = Math.min(...all), hi = Math.max(...all), pad = (hi - lo || 1) * 0.25;
   const raw = (hi - lo + 2 * pad) / 5, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw)!;
   const y0 = Math.floor((lo - pad) / step) * step, y1 = Math.ceil((hi + pad) / step) * step, Y = (v: number) => box.t + H - ((v - y0) / (y1 - y0)) * H, X = [box.l + W * 0.18, box.l + W * 0.82];
@@ -117,8 +125,8 @@ export function slopesPlot(r: ProcessResult, q: Moderation, lang: Lang): string 
   q.lines.forEach((l, i) => {
     const [c, dash] = look[i], d = dash ? ` stroke-dasharray="${dash}"` : '';
     s += `<line x1="${X[0]}" y1="${Y(l.y[0]).toFixed(1)}" x2="${X[1]}" y2="${Y(l.y[1]).toFixed(1)}" stroke="${c}" stroke-width="2"${d}/>` + X.map((x, k) => `<circle cx="${x}" cy="${Y(l.y[k]).toFixed(1)}" r="4" fill="${c}"/>`).join('');
-    const lx = box.l + 4 + (i * W) / q.lines.length, name = { low: zh ? '低（−1 SD）' : 'low (−1 SD)', mean: zh ? '中（均值）' : 'mean', high: zh ? '高（+1 SD）' : 'high (+1 SD)', value: `= ${num(l.w, 2)}` }[l.label];
-    s += `<line x1="${lx}" x2="${lx + 26}" y1="${h - 18}" y2="${h - 18}" stroke="${c}" stroke-width="2"${d}/>${text(lx + 32, h - 13.5, `${r.names.w!.slice(0, 14)} ${name}`)}`;
+    const [lx, ly] = [spots[i].x, h - 14 - (rows - 1 - spots[i].row) * 19];
+    s += `<line x1="${lx.toFixed(1)}" x2="${(lx + 26).toFixed(1)}" y1="${ly - 4.5}" y2="${ly - 4.5}" stroke="${c}" stroke-width="2"${d}/>${text(lx + 32, ly, names[i])}`;
   });
   return s + '</svg>';
 }
