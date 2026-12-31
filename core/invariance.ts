@@ -3,10 +3,14 @@ import { UserError, type Model, type Project } from './model.ts';
 import { compile } from './spec.ts';
 import { groupLevels, makeSample, rowFilter } from './sample.ts';
 import { fit } from './estimate.ts';
-import { filterLabel, fitIndices, type FitIndices } from './results.ts';
+import { adjustedFit, filterLabel, fitIndices, ordinalNames, type FitIndices } from './results.ts';
+import { fitGroups, groupDifference, groupMoments, type GroupFit, type GroupMoments, type OrdinalLevel } from './ordinalGroups.ts';
+import type { Sample } from './sample.ts';
+import type { Spec } from './spec.ts';
 import { pchisqUpper } from './dist.ts';
 
-export type Level = 'configural' | 'metric' | 'scalar' | 'strict';
+/** The step for thresholds is there for ordinal items only */
+export type Level = 'configural' | 'thresholds' | 'metric' | 'scalar' | 'strict';
 export interface InvarianceStep {
   level: Level;
   converged: boolean;
@@ -23,7 +27,7 @@ export interface InvarianceStep {
 }
 /** Items whose equality costs the most fit at the first level that does not hold. */
 export interface NonInvariant {
-  level: 'metric' | 'scalar';
+  level: 'thresholds' | 'metric' | 'scalar';
   items: { item: string; dChisq: number; dDf: number; p: number | null }[];
 }
 export interface Invariance {
@@ -33,6 +37,10 @@ export interface Invariance {
   pathsIgnored?: boolean;
   /** WLSMV was chosen, but groups are compared with maximum likelihood */
   asContinuous?: boolean;
+  /** … for this reason */
+  because?: { en: string; zh: string };
+  /** The items were compared as ordinal ones (WLSMV) */
+  ordinal?: { categories: [number, number]; yesNo: boolean };
   group: string;
   groups: { value: string; n: number }[];
   steps: InvarianceStep[];
@@ -40,6 +48,9 @@ export interface Invariance {
   /** Factor means of the other groups relative to the first, from the scalar model */
   latentMeans: { factor: string; group: string; est: number; se: number | null; z: number | null; p: number | null }[];
 }
+
+/** Factor means may be compared when every step up to equal intercepts holds */
+export const meansComparable = (v: Invariance) => v.steps.every((s) => s.level === 'configural' || s.level === 'strict' || !!s.holds);
 
 /** The measurement part of a model: factors with their items, all factors free to covary. */
 export function measurementPart(m: Model): Model {
@@ -79,6 +90,13 @@ export function invariance(p: Pick<Project, 'data' | 'options'>, m0: Model, grou
   const m = measurementPart(m0);
   if (!m.edges.some((e) => e.kind === 'load')) throw new UserError('Measurement invariance needs a model with factors.', '测量不变性检验需要含有潜变量的模型。');
   const { o, base, sample, labels } = groupSample(p, m, group, only);
+  const rest = { group, groups: sample.groups.map((g) => ({ value: g.label, n: g.n })), dropped: sample.dropped, ...(m !== m0 ? { pathsIgnored: true } : {}) };
+  let because: Invariance['because'];
+  if (p.options.estimator === 'wlsmv') {
+    const r = ordinalInvariance(p, m, base, sample, labels);
+    if (!('en' in r)) return { ...rest, ...r };
+    because = r;
+  }
   const levels: [Level, ('loadings' | 'intercepts' | 'residuals')[]][] = [
     ['configural', []],
     ['metric', ['loadings']],
@@ -132,7 +150,69 @@ export function invariance(p: Pick<Project, 'data' | 'options'>, m0: Model, grou
     });
     differs = { level, items: list.sort((a, b) => b.dChisq - a.dChisq).filter((x) => x.p < 0.05).slice(0, 8) };
   }
-  return { group, groups: sample.groups.map((g) => ({ value: g.label, n: g.n })), steps, dropped: sample.dropped, latentMeans, ...(differs ? { differs } : {}), ...(m !== m0 ? { pathsIgnored: true } : {}), ...(p.options.estimator === 'wlsmv' ? { asContinuous: true } : {}) };
+  return { ...rest, steps, latentMeans, ...(differs ? { differs } : {}), ...(because ? { asContinuous: true, because } : {}) };
+}
+
+/** The same question for ordinal items; or the reason why they cannot be compared as such. */
+function ordinalInvariance(p: Pick<Project, 'data' | 'options'>, m: Model, base: Spec, sample: Sample, labels: string[]): Pick<Invariance, 'steps' | 'latentMeans' | 'differs' | 'ordinal'> | { en: string; zh: string } {
+  const names = base.names.slice(0, base.p);
+  const other = ordinalNames(p, m).filter((x) => !x.ordinal).map((x) => x.name);
+  if (other.length) return { en: `${other.slice(0, 5).join(', ')} ${other.length > 1 ? 'are' : 'is'} not ordinal`, zh: `${other.slice(0, 5).join('、')} 不是有序变量` };
+  if ([...base.latent].some((l) => base.endo.has(l))) return { en: 'the model has factors of factors', zh: '模型里有二阶因子' };
+  if (m.nodes.some((n) => n.kind === 'observed' && (n.varFixed !== undefined || n.varLabel))) return { en: 'residual variances are fixed in the model', zh: '模型里固定了残差方差' };
+  let gm: GroupMoments;
+  try {
+    gm = groupMoments(sample, names, labels);
+  } catch (e) {
+    if (e instanceof UserError) return { en: e.message.replace(/\.$/, ''), zh: (e.zh ?? e.message).replace(/。$/, '') };
+    throw e;
+  }
+  // With two answers there is one threshold, which says nothing on its own: everything is tested at once
+  const yesNo = gm.cats.some((c) => c === 2);
+  const levels: OrdinalLevel[] = yesNo ? ['configural', 'scalar', 'strict'] : ['configural', 'thresholds', 'metric', 'scalar', 'strict'];
+  const G = labels.length;
+  const specOf = (level: OrdinalLevel, item?: string) => compile(m, { scale: p.options.scale, groups: labels, equal: ['metric', 'scalar', 'strict'].includes(level) ? ['loadings'] : [], ...(item ? { exempt: { loadings: [item] } } : {}) });
+  const steps: InvarianceStep[] = [];
+  const latentMeans: Invariance['latentMeans'] = [];
+  let before: GroupFit | null = null;
+  const fits = new Map<OrdinalLevel, GroupFit>();
+  for (const level of levels) {
+    const r = fitGroups(specOf(level), sample, gm, level, before ? { near: before } : {});
+    if (!r) return { en: `the ${level} model could not be estimated from the answer categories`, zh: '按有序选项无法估计其中一个模型' };
+    fits.set(level, r);
+    const s: InvarianceStep = { level, converged: r.converged, identified: r.identified, fit: adjustedFit(r, gm.n, G, r.q) };
+    const last = steps[steps.length - 1];
+    if (last && before) {
+      const d = groupDifference(before, r, gm);
+      s.dDf = r.df - before.df;
+      s.dChisq = d?.chisq ?? (s.dDf ? NaN : 0);
+      s.dP = d ? pchisqUpper(d.chisq, d.df) : null;
+      const [x, y] = [s.fit.scaled ?? s.fit, last.fit.scaled ?? last.fit];
+      s.dCfi = (x.cfi ?? 1) - (y.cfi ?? 1);
+      s.dRmsea = (x.rmsea ?? 0) - (y.rmsea ?? 0);
+      s.holds = s.converged && s.dCfi >= -0.01 && s.dRmsea <= 0.015;
+    }
+    steps.push(s);
+    before = r;
+    if (level === 'scalar' && r.converged)
+      for (const x of r.means) {
+        const z = x.se ? x.est / x.se : null;
+        latentMeans.push({ factor: base.names[x.factor], group: labels[x.group], est: x.est, se: x.se, z, p: z === null ? null : pchisqUpper(z * z, 1) });
+      }
+  }
+  let differs: NonInvariant | undefined;
+  const bad = steps.find((s) => s.holds === false && s.converged && s.level !== 'strict');
+  if (bad) {
+    const level = bad.level as NonInvariant['level'];
+    const tight = fits.get(level)!;
+    const items = names.slice(0, 40).flatMap((item, i) => {
+      const r = fitGroups(level === 'metric' ? specOf(level, item) : specOf(level), sample, gm, level, { free: level === 'metric' ? -1 : i, near: tight, light: true });
+      const d = r?.converged && r.identified ? groupDifference(r, tight, gm) : null;
+      return d ? [{ item, dChisq: d.chisq, dDf: d.df, p: pchisqUpper(d.chisq, d.df) }] : [];
+    });
+    differs = { level, items: items.sort((a, b) => b.dChisq - a.dChisq).filter((x) => x.p < 0.05).slice(0, 8) };
+  }
+  return { steps, latentMeans, ordinal: { categories: [Math.min(...gm.cats), Math.max(...gm.cats)], yesNo }, ...(differs ? { differs } : {}) };
 }
 
 /** χ² difference between two nested models fitted to the same rows. */

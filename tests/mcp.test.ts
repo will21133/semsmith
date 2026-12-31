@@ -275,7 +275,7 @@ test('ordinal items through the assistant: WLSMV, chosen variables, comparison',
   assert.equal(Object.keys(r.ordinal).length, names.length);
   const c = (await call('compare_models', { project: 'Likert', models: ['Three', 'One'] })).text;
   assert.match(c, /cannot be subtracted/);
-  assert.ok(!/NaN|"aic"|delta_chisq/.test(c));
+  assert.ok(!/NaN|"aic"/.test(c)); assert.match(c, /"delta_df": 3/);
   const one = (await call('fit_model', { project: 'Likert', model: 'Three', continuous_variables: ['a1'] })).data;
   assert.deepEqual(one.treated_as_continuous, ['a1']);
   assert.match((await call('report', { project: 'Likert', model: 'Three' })).text, /WLSMV/);

@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { processSchema } from './processSpec.ts';
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 export const FILE_EXT = '.semsmith';
 
 /** An error whose message is meant for the user (English and Chinese). */

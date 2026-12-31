@@ -5,6 +5,7 @@ import { compile, type Element, type Op, type Spec } from './spec.ts';
 import { makeSample, groupFromRows, suspectCodes, type GroupSample, type Sample } from './sample.ts';
 import { fit, refit, evaluate, information, candidateScores, caseScores, implied, valueOf, weight, type FitResult, type GroupState } from './estimate.ts';
 import { canBeOrdinal, categoriesOf, fitOrdinal, looksOrdinal, ordinalCandidates, prepare, testOrdinal, type OrdinalFit, type OrdinalModel, type OrdinalTest } from './wlsmv.ts';
+import { kernel, type Freer } from './difference.ts';
 import { mat, mul, transpose, inverse, chol, cholLogdet, spdInverse, pick, eigenSym, matVec, type Mat } from './linalg.ts';
 import { pnorm, qnorm, pchisqUpper, pnchisqUpper } from './dist.ts';
 import { evalExpr, parseExpr, exprNames } from './expr.ts';
@@ -139,6 +140,8 @@ export interface Result {
     covariates: string[];
     correlations: { names: string[]; cor: number[][] };
   };
+  /** WLSMV: for the difference test against a nested model; left out of files */
+  nest?: Freer & { moments: string[] };
 }
 
 const symGet = (m: Mat, i: number, j: number) => m.a[i * m.c + j];
@@ -905,25 +908,26 @@ function ordinalAnalysis(p: Pick<Project, 'data' | 'options'>, m: Model, spec0: 
 }
 
 /** Fit indices of WLSMV. The uncorrected statistic is kept for reference; only the adjusted one follows a χ² distribution. */
-function ordinalFit(om: OrdinalModel, r: OrdinalFit, t: OrdinalTest): FitIndices {
-  const N = om.mom.n;
+function ordinalFit(om: OrdinalModel, t: OrdinalTest): FitIndices {
+  // Thresholds and intercepts are parameters too, as lavaan and Mplus count them
+  return adjustedFit(t, om.mom.n, 1, om.spec.q + om.mom.first.reduce((k, x) => k + x.length, 0));
+}
+export function adjustedFit(t: Omit<OrdinalTest, 'baselineFactor'>, N: number, G: number, q: number): FitIndices {
   const { df, baselineDf: bdf } = t;
   const test = df > 0;
   const idx = (X: number, B: number) => {
     const d = Math.max(X - df, 0);
     const db = Math.max(B - bdf, 0);
-    return { cfi: db > 0 || d > 0 ? 1 - d / Math.max(db, d) : 1, tli: bdf > 0 && df > 0 && B !== bdf ? (B / bdf - X / df) / (B / bdf - 1) : null, rm: rmseaOf(X, df, N - 1, 1) };
+    return { cfi: db > 0 || d > 0 ? 1 - d / Math.max(db, d) : 1, tli: bdf > 0 && df > 0 && B !== bdf ? (B / bdf - X / df) / (B / bdf - 1) : null, rm: rmseaOf(X, df, N - G, G) };
   };
   const a = idx(t.chisq, t.baseline);
   const s = idx(t.scaled, t.baselineScaled);
-  const first = om.mom.first.reduce((k, x) => k + x.length, 0);
   return {
     chisq: t.chisq, df, p: null, chisqDf: test ? t.chisq / df : null, baselineChisq: t.baseline, baselineDf: bdf,
     cfi: test ? a.cfi : null, tli: test ? a.tli : null, nfi: null, ifi: null,
     rmsea: test ? a.rm.v : null, rmseaLo: test ? a.rm.lo : null, rmseaHi: test ? a.rm.hi : null, pclose: null,
     srmr: t.srmr, gfi: null, agfi: null, logl: null, aic: null, bic: null,
-    // Thresholds and intercepts are parameters too, as lavaan and Mplus count them
-    q: om.spec.q + first, n: N,
+    q, n: N,
     ...(test ? { scaled: { factor: t.factor, shift: t.shift, chisq: t.scaled, p: pchisqUpper(t.scaled, df), cfi: s.cfi, tli: s.tli, rmsea: s.rm.v, rmseaLo: s.rm.lo, rmseaHi: s.rm.hi } } : {}),
   };
 }
@@ -944,7 +948,7 @@ export function analyze(p: Pick<Project, 'data' | 'options'>, m: Model, x: Analy
   if (!r) throw new UserError('The model could not be started from these data. Check that the variables are on similar scales and that the arrows make sense.', '这个模型无法从当前数据开始估计。请检查变量的量纲是否接近、箭头是否合理。');
   const notes: Note[] = [];
   const note = (level: Note['level'], code: string, en: string, zh: string) => notes.push({ level, code, en, zh });
-  const { fit: f, sat } = ord ? { fit: ordinalFit(ord.om, ord.r, ord.t), sat: [{ mean: sample.groups[0].mean, S: ord.om.S }] } : fitIndices(spec, sample, r, wishart);
+  const { fit: f, sat } = ord ? { fit: ordinalFit(ord.om, ord.t), sat: [{ mean: sample.groups[0].mean, S: ord.om.S }] } : fitIndices(spec, sample, r, wishart);
   let V = r.vcov;
   if (r.unidentified.length) {
     const who = r.unidentified.slice(0, 6).map((i) => spec.parNames[i]);
@@ -1109,7 +1113,16 @@ export function analyze(p: Pick<Project, 'data' | 'options'>, m: Model, x: Analy
     latentCor: latentCorrelations(spec, st, reliability, S),
     ...(boot ? { bootstrap: { requested: o.bootstrap, used: boot.used, seed: o.seed } } : {}),
     ...(ord ? { ordinal: ordinalOut(ord.om) } : {}),
+    ...(ord && r.converged && !r.unidentified.length && ord.r.D.a.length < 600_000 ? { nest: nestOf(ord.om, ord.r) } : {}),
   };
+}
+
+function nestOf(om: OrdinalModel, r: OrdinalFit): Result['nest'] {
+  const { mom, spec } = om;
+  const nm = (j: number) => spec.names[mom.y[j]];
+  const kind = (j: number) => (mom.ordinal[j] ? '' : '#');
+  const moments = mom.items.map((it) => (it.kind === 'slope' ? `${nm(it.a)}${kind(it.a)} ~ ${spec.names[mom.x[it.b]]}` : [`${nm(it.a)}${kind(it.a)}`, `${nm(it.b)}${kind(it.b)}`].sort().join(' ~~ ')));
+  return { D: r.D, w: r.w, B: kernel(r.D, r.w, mom.Z, mom.n), chisq: r.objective, moments };
 }
 
 function ordinalOut(om: OrdinalModel): Result['ordinal'] {

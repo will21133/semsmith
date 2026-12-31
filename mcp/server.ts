@@ -9,11 +9,11 @@ import { basename, extname, isAbsolute } from 'node:path';
 import { APP_VERSION, UserError, emptyProject, findModel, newId, optionsSchema, type Model, type Options, type Project } from '../core/model.ts';
 import { parseSyntax, writeSyntax } from '../core/syntax.ts';
 import { analyze, filterLabel, describe as describeColumn, mardia, type Effect, type Estimate, type Result } from '../core/results.ts';
-import { chisqDifference, invariance } from '../core/invariance.ts';
+import { invariance, meansComparable } from '../core/invariance.ts';
 import { comparePaths } from '../core/groups.ts';
 import { compile } from '../core/spec.ts';
 import { chol, fromRows } from '../core/linalg.ts';
-import { compareModels, nesting } from '../core/compare.ts';
+import { compareModels, difference, nesting } from '../core/compare.ts';
 import { makeSample, numericColumn, reverseColumn, rowFilter, editValue, oddValues, suspectCodes, unusualRows } from '../core/sample.ts';
 import { compareText, reportText, tables, verdicts, invarianceText, pathsText, type Table } from '../core/report.ts';
 import { Store } from '../app/store.ts';
@@ -579,8 +579,8 @@ Only summary statistics are returned, never the rows of the data.`,
           if (nest === 'different-variables') return { model: m.name, note: 'Different observed variables: χ², AIC and BIC cannot be compared.' };
           if (r.n !== base.r.n) return { model: m.name, note: 'Different numbers of rows used: not comparable.' };
           const nested = nest !== 'unclear';
-          const d = chisqDifference(base.r.fit, r.fit);
-          if (r.fit.aic === null || r.fit.bic === null || base.r.fit.aic === null || base.r.fit.bic === null) return { model: m.name, delta_cfi: r3((r.fit.scaled?.cfi ?? 1) - (base.r.fit.scaled?.cfi ?? 1)), delta_rmsea: r3((r.fit.scaled?.rmsea ?? 0) - (base.r.fit.scaled?.rmsea ?? 0)), note: 'WLSMV: no AIC or BIC, and the adjusted χ² values cannot be subtracted. Compare CFI, RMSEA and SRMR.' };
+          const d = difference(base.r, r);
+          if (r.fit.aic === null || r.fit.bic === null || base.r.fit.aic === null || base.r.fit.bic === null) return { model: m.name, delta_cfi: r3((r.fit.scaled?.cfi ?? 1) - (base.r.fit.scaled?.cfi ?? 1)), delta_rmsea: r3((r.fit.scaled?.rmsea ?? 0) - (base.r.fit.scaled?.rmsea ?? 0)), ...(nested && d.p !== null ? { delta_chisq: r3(d.dChisq), delta_df: d.dDf, p: rp(d.p), reading: d.p < 0.05 ? `the model with fewer degrees of freedom (${r.fit.df < base.r.fit.df ? m.name : base.m.name}) fits significantly better` : `the simpler model (${r.fit.df > base.r.fit.df ? m.name : base.m.name}) does not fit significantly worse` } : {}), note: 'WLSMV: there is no AIC or BIC. delta_chisq, where given, is the scaled and shifted difference (Satorra 2000); the adjusted χ² values themselves cannot be subtracted.' };
           return { model: m.name, delta_aic: r3(r.fit.aic - base.r.fit.aic, 1), delta_bic: r3(r.fit.bic - base.r.fit.bic, 1), ...(d.dDf > 0 && nested ? { delta_chisq: r3(d.dChisq), delta_df: d.dDf, p: rp(d.p), reading: d.p === null ? 'the difference test is not available' : d.p < 0.05 ? `the model with fewer degrees of freedom (${r.fit.df < base.r.fit.df ? m.name : base.m.name}) fits significantly better` : `the simpler model (${r.fit.df > base.r.fit.df ? m.name : base.m.name}) does not fit significantly worse` } : { note: nested ? 'Same degrees of freedom: compare AIC and BIC.' : 'Not clearly nested (neither contains all arrows of the other): compare AIC and BIC, not Δχ².' }) };
         }),
         note: `${base.r.fit.aic === null ? '' : 'Lower AIC and BIC are better. '}Models with the same df and fit may be statistically equivalent; theory has to decide.`,
@@ -590,7 +590,7 @@ Only summary statistics are returned, never the rows of the data.`,
 
   server.registerTool(
     'test_invariance',
-    { description: 'Measurement invariance across groups (e.g. gender, school): configural, metric, scalar and strict models with Δχ², ΔCFI, ΔRMSEA, and factor mean differences. Uses the measurement part of the model (factors and items); paths between factors are ignored. When a level fails, names the items responsible.', inputSchema: { project, model, group: z.string().describe('Column that defines the groups'), values: z.array(z.string()).optional().describe('Only these groups (labels or codes)') }, annotations: { readOnlyHint: true } },
+    { description: 'Measurement invariance across groups (e.g. gender, school): configural, metric, scalar and strict models (with estimator wlsmv and ordinal items also equal thresholds) with Δχ², ΔCFI, ΔRMSEA, and factor mean differences. Uses the measurement part of the model (factors and items); paths between factors are ignored. When a level fails, names the items responsible.', inputSchema: { project, model, group: z.string().describe('Column that defines the groups'), values: z.array(z.string()).optional().describe('Only these groups (labels or codes)') }, annotations: { readOnlyHint: true } },
     wrap(({ project, model, group, values }: { project: string; model?: string; group: string; values?: string[] }) => {
       const { p } = open(project);
       const m = findModel(p, model);
@@ -598,19 +598,17 @@ Only summary statistics are returned, never the rows of the data.`,
       if (p.data?.kind === 'cov') throw new UserError('Comparing groups needs raw data; this project has a covariance matrix.');
       if (!all.includes(group)) throw new UserError(`No column “${group}”.${close(group, all).length ? ` Did you mean ${close(group, all).join(', ')}?` : ''}`);
       const v = invariance(p, m, group, values);
-      const last = v.steps.findIndex((s) => s.holds === false);
-      const names = { configural: 'configural', metric: 'metric', scalar: 'scalar', strict: 'strict' };
       return {
         model: m.name,
         ...(p.options.filter ? { only_rows_where: `${p.options.filter.column} = ${filterLabel(p.data, p.options.filter)} (a saved filter)` } : {}),
         ...(v.pathsIgnored ? { note: 'This model has paths between factors; they were ignored and all factors were left free to covary, so the results are those of the measurement model.' } : {}),
-        ...(v.asContinuous ? { method: 'maximum likelihood; the items are taken as continuous, because WLSMV does not compare groups here' } : {}),
+        ...(v.asContinuous ? { method: `maximum likelihood; the items are taken as continuous, because WLSMV was not possible: ${v.because?.en}` } : v.ordinal ? { method: 'WLSMV, items as ordinal, steps after Wu and Estabrook (2016); delta_chisq by the method of Satorra (2000)' } : {}),
         groups: v.groups,
         rows_dropped: v.dropped || undefined,
-        steps: v.steps.map((s) => ({ level: names[s.level], converged: s.converged, chisq: r3(s.fit.chisq), df: s.fit.df, cfi: r3(s.fit.cfi), rmsea: r3(s.fit.rmsea), srmr: r3(s.fit.srmr), ...(s.dDf !== undefined ? { delta_chisq: r3(s.dChisq), delta_df: s.dDf, p: rp(s.dP), delta_cfi: r3(s.dCfi), delta_rmsea: r3(s.dRmsea), holds: s.holds } : {}) })),
+        steps: v.steps.map((s) => ({ level: s.level, converged: s.converged, chisq: r3((s.fit.scaled ?? s.fit).chisq), df: s.fit.df, cfi: r3((s.fit.scaled ?? s.fit).cfi), rmsea: r3((s.fit.scaled ?? s.fit).rmsea), srmr: r3(s.fit.srmr), ...(s.dDf !== undefined ? { delta_chisq: r3(s.dChisq), delta_df: s.dDf, p: rp(s.dP), delta_cfi: r3(s.dCfi), delta_rmsea: r3(s.dRmsea), holds: s.holds } : {}) })),
         reading: invarianceText(v, 'en'),
-        ...(v.differs?.items.length ? { items_that_differ: { parameter: v.differs.level === 'metric' ? 'loading' : 'intercept', items: v.differs.items.map((x) => ({ item: x.item, chisq_drop_if_freed: r3(x.dChisq, 2), p: rp(x.p) })) } } : {}),
-        ...(last < 0 || last > 2 ? { factor_mean_differences: v.latentMeans.map((x) => ({ factor: x.factor, group: `${x.group} vs ${v.groups[0].value}`, difference: r3(x.est), se: r3(x.se), p: rp(x.p) })) } : {}),
+        ...(v.differs?.items.length ? { items_that_differ: { parameter: v.differs.level === 'metric' ? 'loading' : v.differs.level === 'thresholds' ? 'thresholds' : 'intercept', items: v.differs.items.map((x) => ({ item: x.item, chisq_drop_if_freed: r3(x.dChisq, 2), p: rp(x.p) })) } } : {}),
+        ...(meansComparable(v) ? { factor_mean_differences: v.latentMeans.map((x) => ({ factor: x.factor, group: `${x.group} vs ${v.groups[0].value}`, difference: r3(x.est), se: r3(x.se), p: rp(x.p) })) } : {}),
       };
     }),
   );
@@ -630,7 +628,7 @@ Only summary statistics are returned, never the rows of the data.`,
       const v = comparePaths(p, m, group, values);
       return {
         model: m.name,
-        ...(v.asContinuous ? { method: 'maximum likelihood; the items are taken as continuous, because WLSMV does not compare groups here' } : {}),
+        ...(v.asContinuous ? { method: 'maximum likelihood; the items are taken as continuous, because WLSMV does not compare paths between groups here' } : {}),
         groups: v.groups,
         rows_dropped: v.dropped || undefined,
         fit_with_paths_free: { chisq: r3(v.base.chisq), df: v.base.df, cfi: r3(v.base.cfi), rmsea: r3(v.base.rmsea) },

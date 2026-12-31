@@ -142,11 +142,13 @@ test('report, tables and warnings for ordinal items', () => {
   assert.ok(!analyze({ ...project('five', null), options: { ...p.options, estimator: 'ml' } }, m).notes.some((n) => n.code === 'fewcategories'));
 });
 
-test('models are compared by their indices, never by subtracting χ²', () => {
+test('nested models are never compared by subtracting χ²', () => {
   const p = project('five', null);
   const [a, b] = [parseSyntax(cfa), parseSyntax('G =~ a1 + a2 + a3 + a4 + b1 + b2 + b3 + c1 + c2 + c3')];
   const [, x] = compareModels([a, b].map((model) => ({ model, r: analyze(p, model) })));
-  assert.ok(x.indicesOnly && !x.diff && x.dAic === undefined);
+  assert.ok(x.indicesOnly && x.dAic === undefined);
+  // Nested, so there is a test, but not the difference of the two χ²
+  const [u, v] = [a, b].map((m) => analyze(p, m).fit.scaled!.chisq); assert.ok(Math.abs(x.diff!.dChisq - (v - u)) > 1);
   assert.ok(x.dCfi! < -0.05);
 });
 

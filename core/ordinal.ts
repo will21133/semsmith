@@ -125,6 +125,8 @@ export interface OrdinalMoments {
   first: Float64Array[];
   /** Standard errors of the thresholds or the intercept. */
   firstSe: Float64Array[];
+  /** Influence of every row on them: n × thresholds, per variable */
+  firstInfl: Float64Array[];
   slopes: Float64Array[];
   /** Residual correlations among the latent responses, and residual standard deviations (1 when ordinal). */
   R: Mat;
@@ -369,12 +371,17 @@ export function ordinalMoments(rows: Float64Array, n: number, p: number, y: numb
     const sh = back[j].reduce((t, b, a) => t + b * meanX[a], 0);
     return Float64Array.from({ length: u.nTh }, (_, t) => (ordinal[j] ? u.par[t] + sh : u.par[0] - sh));
   });
+  const firstInfl = uni.map((u, j) => {
+    const out = new Float64Array(n * u.nTh);
+    for (let r = 0; r < n; r++) for (let t = 0; t < u.nTh; t++) { let e = u.infl[r * u.k + t]; for (let a = 0; a < nx; a++) e += ((ordinal[j] ? 1 : -1) * meanX[a] * u.infl[r * u.k + u.nTh + a]) / scale[a]; out[r * u.nTh + t] = e; }
+    return out;
+  });
   const firstSe = uni.map((u, j) => Float64Array.from({ length: u.nTh }, (_, t) => {
     let v = 0;
-    for (let r = 0; r < n; r++) { let e = u.infl[r * u.k + t]; for (let a = 0; a < nx; a++) e += ((ordinal[j] ? 1 : -1) * meanX[a] * u.infl[r * u.k + u.nTh + a]) / scale[a]; v += e * e; }
+    for (let r = 0; r < n; r++) v += firstInfl[j][r * u.nTh + t] ** 2;
     return Math.sqrt((v * n) / (n - 1));
   }));
-  return { y, ordinal, x, n, levels: uni.map((u) => u.levels), counts: uni.map((u) => u.counts), first, firstSe, slopes: back.map((b) => Float64Array.from(b)), R, sd: Float64Array.from(uni, (u) => u.sd), Sx, meanX, items, s, Z, g, empty, perfect };
+  return { y, ordinal, x, n, levels: uni.map((u) => u.levels), counts: uni.map((u) => u.counts), first, firstSe, firstInfl, slopes: back.map((b) => Float64Array.from(b)), R, sd: Float64Array.from(uni, (u) => u.sd), Sx, meanX, items, s, Z, g, empty, perfect };
 }
 
 function pair(u: Uni, w: Uni, X: Float64Array, nx: number, n: number, ou: boolean, ow: boolean, near?: number): { rho: number; infl: Float64Array; empty: boolean; perfect: boolean } {

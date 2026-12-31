@@ -152,7 +152,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           e.stop();
           g = { key: groupKey, data: p.data, v, paths };
         }
-        savedToast(await api.export(s.id, { kind, lang: getLang(), model: m.id, result: fit.result ?? undefined, invariance: g?.v, paths: g?.paths, diagram, png }));
+        savedToast(await api.export(s.id, { kind, lang: getLang(), model: m.id, result: fit.result ? { ...fit.result, nest: undefined } : undefined, invariance: g?.v, paths: g?.paths, diagram, png }));
       } catch (e) {
         toast(errText(e), 'error');
       }

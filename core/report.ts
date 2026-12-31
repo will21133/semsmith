@@ -1,7 +1,7 @@
 // Results as text and tables for a paper, in English or Chinese, and an R (lavaan) script that reproduces the analysis.
 import { APP_VERSION, indicatorIds, type Edge, type Model, type Options, type Project } from './model.ts';
 import { ordinalNames, type Effect, type Estimate, type FitIndices, type Result } from './results.ts';
-import { measurementPart, type Invariance } from './invariance.ts';
+import { meansComparable, measurementPart, type Invariance } from './invariance.ts';
 import type { PathComparison } from './groups.ts';
 import { usableResult, type Compared } from './compare.ts';
 import { NAME, writeSyntax } from './syntax.ts';
@@ -170,7 +170,7 @@ export function tables(r: Result, lang: Lang): Table[] {
       title: T('Model fit', '模型拟合'),
       // No likelihood, so no AIC and BIC
       rows: [head.slice(0, 9), row(s.chisq, s.p, s.cfi, s.tli, s.rmsea, s.rmseaLo, s.rmseaHi).slice(0, 9)],
-      note: T(`N = ${f.n}. WLSMV: χ² is mean- and variance-adjusted (scaling factor ${num(s.factor)}, shift ${num(s.shift)}); CFI, TLI and RMSEA are calculated from it. χ² differences between models must not be calculated by subtraction.`, `N = ${f.n}。WLSMV：χ² 经过均值与方差调整（校正因子 ${num(s.factor)}，平移量 ${num(s.shift)}），CFI、TLI、RMSEA 由它算出。两个模型的 χ² 不能直接相减做差异检验。`),
+      note: T(`N = ${f.n}. WLSMV: χ² is mean- and variance-adjusted (scaling factor ${num(s.factor)}, shift ${num(s.shift)}); CFI, TLI and RMSEA are calculated from it. To compare nested models use “Compare models”: the two χ² must not be subtracted.`, `N = ${f.n}。WLSMV：χ² 经过均值与方差调整（校正因子 ${num(s.factor)}，平移量 ${num(s.shift)}），CFI、TLI、RMSEA 由它算出。要比较嵌套模型请用“模型比较”，两个 χ² 不能直接相减。`),
     });
     else out.push({
       title: T('Model fit', '模型拟合'),
@@ -268,19 +268,21 @@ export function tables(r: Result, lang: Lang): Table[] {
 /** What the invariance test means, in a sentence or two. */
 export function invarianceText(v: Invariance, lang: Lang): string {
   const zh = lang === 'zh';
-  const name = { configural: zh ? '构型' : 'configural', metric: zh ? '弱' : 'metric', scalar: zh ? '强' : 'scalar', strict: zh ? '严格' : 'strict' };
+  const name = { configural: zh ? '构型' : 'configural', thresholds: zh ? '阈值' : 'threshold', metric: zh ? '弱' : 'metric', scalar: zh ? '强' : 'scalar', strict: zh ? '严格' : 'strict' };
   const fail = v.steps.findIndex((s) => s.holds === false);
   const out: string[] = [];
-  if (fail < 0) out.push(zh ? `各级测量不变性（弱、强、严格）均成立（ΔCFI ≥ −.010 且 ΔRMSEA ≤ .015），可以比较各组的潜变量均值。` : 'Metric, scalar and strict invariance all held (ΔCFI ≥ −.010 and ΔRMSEA ≤ .015), so factor means can be compared between the groups.');
+  const all = v.steps.slice(1).map((s) => name[s.level]);
+  if (fail < 0) out.push(zh ? `各级测量不变性（${all.join('、')}）均成立（ΔCFI ≥ −.010 且 ΔRMSEA ≤ .015），可以比较各组的潜变量均值。` : `${`${all.slice(0, -1).join(', ')} and ${all.at(-1)}`.replace(/^./, (c) => c.toUpperCase())} invariance all held (ΔCFI ≥ −.010 and ΔRMSEA ≤ .015), so factor means can be compared between the groups.`);
   else {
     out.push(zh ? `${name[v.steps[fail - 1].level]}不变性成立，${name[v.steps[fail].level]}不变性不成立（ΔCFI = ${num1(v.steps[fail].dCfi, 3)}，ΔRMSEA = ${num1(v.steps[fail].dRmsea, 3)}）。` : `${name[v.steps[fail - 1].level][0].toUpperCase() + name[v.steps[fail - 1].level].slice(1)} invariance held, but ${name[v.steps[fail].level]} invariance did not (ΔCFI = ${num1(v.steps[fail].dCfi, 3)}, ΔRMSEA = ${num1(v.steps[fail].dRmsea, 3)}).`);
-    if (fail <= 2) out.push(zh ? '因此不应直接比较各组的潜变量均值。' : 'Factor means should therefore not be compared between the groups as they are.');
-    if (v.differs?.items.length) out.push(zh ? `各组差异最大的题目（${v.differs.level === 'metric' ? '载荷' : '截距'}）：${v.differs.items.slice(0, 4).map((x) => `${x.item}（Δχ² = ${num(x.dChisq, 2)}）`).join('、')}。放开这些题目即为部分不变性。` : `The items that differed most (${v.differs.level === 'metric' ? 'loadings' : 'intercepts'}) were ${v.differs.items.slice(0, 4).map((x) => `${x.item} (Δχ² = ${num(x.dChisq, 2)})`).join(', ')}; freeing them gives partial invariance.`);
+    if (!meansComparable(v)) out.push(zh ? '因此不应直接比较各组的潜变量均值。' : 'Factor means should therefore not be compared between the groups as they are.');
+    if (v.differs?.items.length) out.push(zh ? `各组差异最大的题目（${v.differs.level === 'metric' ? '载荷' : v.differs.level === 'thresholds' ? '阈值' : v.ordinal?.yesNo ? '阈值或截距' : '截距'}）：${v.differs.items.slice(0, 4).map((x) => `${x.item}（Δχ² = ${num(x.dChisq, 2)}）`).join('、')}。放开这些题目即为部分不变性。` : `The items that differed most (${v.differs.level === 'metric' ? 'loadings' : v.differs.level === 'thresholds' ? 'thresholds' : v.ordinal?.yesNo ? 'thresholds or intercepts' : 'intercepts'}) were ${v.differs.items.slice(0, 4).map((x) => `${x.item} (Δχ² = ${num(x.dChisq, 2)})`).join(', ')}; freeing them gives partial invariance.`);
   }
-  if ((fail < 0 || fail > 2) && v.latentMeans.length) {
+  if (meansComparable(v) && v.latentMeans.length) {
     const sg = v.latentMeans.filter((x) => x.p !== null && x.p < 0.05);
     out.push(sg.length ? (zh ? `潜变量均值差异显著的有：${sg.map((x) => `${x.factor}（${x.group} 比 ${v.groups[0].value} ${x.est > 0 ? '高' : '低'} ${num(Math.abs(x.est), 2)}，p ${pText(x.p)}）`).join('、')}。` : `Factor means differed for ${sg.map((x) => `${x.factor} (${x.group} ${x.est > 0 ? 'higher' : 'lower'} than ${v.groups[0].value} by ${num(Math.abs(x.est), 2)}, ${x.p! < 0.001 ? 'p < .001' : `p = ${num1(x.p, 3)}`})`).join(', ')}.`) : zh ? `没有潜变量均值与 ${v.groups[0].value} 有显著差异${v.groups.length > 2 ? '（其他组之间未比较，可更换参照组）' : ''}。` : `No factor mean differed significantly from that of ${v.groups[0].value}${v.groups.length > 2 ? ' (the other groups were not compared with each other; change the reference group to do so)' : ''}.`);
   }
+  if (v.ordinal) out.push(zh ? '（题目按有序选项处理，用 WLSMV 估计，步骤依照 Wu 和 Estabrook（2016）。）' : '(The items were treated as ordinal and estimated by WLSMV, with the steps of Wu & Estabrook, 2016.)');
   if (v.pathsIgnored) out.push(zh ? '（检验只使用模型的测量部分，忽略潜变量之间的路径。）' : '(Only the measurement part of the model was used; paths between factors were ignored.)');
   return out.join(zh ? '' : ' ');
 }
@@ -326,7 +328,7 @@ export function pathsTable(v: PathComparison, lang: Lang): Table {
   };
 }
 export function meansTable(v: Invariance, lang: Lang): Table | null {
-  if (v.steps.slice(1, 3).some((s) => !s.holds) || !v.latentMeans.length) return null;
+  if (!meansComparable(v) || !v.latentMeans.length) return null;
   const zh = lang === 'zh';
   return { title: zh ? `潜变量均值，与 ${v.groups[0].value} 相比` : `Factor means compared with ${v.groups[0].value}`, sheet: zh ? '潜变量均值' : 'Factor means', rows: [[zh ? '潜变量' : 'Factor', zh ? '组' : 'Group', zh ? '差值' : 'Difference', 'SE', 'z', 'p'], ...v.latentMeans.map((x) => [x.factor, x.group, num(x.est), num(x.se), num(x.z, 2), pText(x.p)])] };
 }
@@ -334,15 +336,17 @@ export function meansTable(v: Invariance, lang: Lang): Table | null {
 export function invarianceTable(v: Invariance, lang: Lang): Table {
   const zh = lang === 'zh';
   const T = (en: string, z: string) => (zh ? z : en);
-  const name = { configural: T('Configural', '构型不变'), metric: T('Metric (loadings)', '弱不变（载荷）'), scalar: T('Scalar (+ intercepts)', '强不变（+截距）'), strict: T('Strict (+ residuals)', '严格不变（+残差）') };
+  const name = { configural: T('Configural', '构型不变'), thresholds: T('Thresholds', '阈值不变'), metric: T('Metric (loadings)', '弱不变（载荷）'), scalar: v.ordinal?.yesNo ? T('Scalar (thresholds, loadings)', '强不变（阈值和载荷）') : T('Scalar (+ intercepts)', '强不变（+截距）'), strict: T('Strict (+ residuals)', '严格不变（+残差）') };
+  const cut = (row: string[]) => (v.ordinal ? row.filter((_, i) => i !== 6) : row);
+  const steady = v.steps.some((s) => s.level === 'thresholds' && s.dDf === 0);
   return {
     title: T(`Measurement invariance across ${v.group}`, `跨“${v.group}”的测量不变性`),
     sheet: T('Invariance', '测量不变性'),
     rows: [
       [T('Model', '模型'), 'χ²', 'df', 'CFI', 'RMSEA', 'SRMR', 'BIC', 'Δχ²', 'Δdf', 'p', 'ΔCFI', 'ΔRMSEA', T('Holds', '成立')],
-      ...v.steps.map((s) => [name[s.level], num(s.fit.chisq, 2), String(s.fit.df), num1(s.fit.cfi, 3), num1(s.fit.rmsea, 3), num1(s.fit.srmr, 3), num(s.fit.bic, 1), s.dChisq === undefined ? '' : num(s.dChisq, 2), s.dDf === undefined ? '' : String(s.dDf), s.dP === undefined ? '' : pText(s.dP), s.dCfi === undefined ? '' : num1(s.dCfi, 3), s.dRmsea === undefined ? '' : num1(s.dRmsea, 3), s.holds === undefined ? '' : s.holds ? T('yes', '是') : T('no', '否')]),
-    ],
-    note: `${v.groups.map((g) => `${g.value}: n = ${g.n}`).join('; ')}. ${v.asContinuous ? T('Estimated by maximum likelihood, which takes the items as continuous. ', '这里用最大似然法估计，题目按连续变量处理。') : ''}${T('“Holds” means ΔCFI ≥ −.010 and ΔRMSEA ≤ .015 compared with the model above (Cheung & Rensvold, 2002; Chen, 2007).', '“成立”指与上一个模型相比 ΔCFI ≥ −.010 且 ΔRMSEA ≤ .015（Cheung & Rensvold, 2002；Chen, 2007）。')}`,
+      ...v.steps.map((s) => { const k = s.fit.scaled ?? s.fit; return [name[s.level], num(k.chisq, 2), String(s.fit.df), num1(k.cfi, 3), num1(k.rmsea, 3), num1(s.fit.srmr, 3), num(s.fit.bic, 1), s.dChisq === undefined ? '' : num(s.dChisq, 2), s.dDf === undefined ? '' : String(s.dDf), s.dP === undefined ? '' : pText(s.dP), s.dCfi === undefined ? '' : num1(s.dCfi, 3), s.dRmsea === undefined ? '' : num1(s.dRmsea, 3), s.holds === undefined ? '' : s.holds ? T('yes', '是') : T('no', '否')]; }),
+    ].map(cut),
+    note: `${v.groups.map((g) => `${g.value}: n = ${g.n}`).join('; ')}. ${v.asContinuous ? T(`Estimated by maximum likelihood, which takes the items as continuous${v.because ? ` (WLSMV was not possible: ${v.because.en})` : ''}. `, `这里用最大似然法估计，题目按连续变量处理${v.because ? `（没能用 WLSMV：${v.because.zh}）` : ''}。`) : ''}${v.ordinal ? T('WLSMV; Δχ² by the method of Satorra (2000), not by subtraction. ', 'WLSMV；Δχ² 用 Satorra（2000）的方法计算，不是直接相减。') : ''}${v.ordinal?.yesNo ? T('With yes/no items thresholds, loadings and intercepts can only be tested together. ', '有只含两个选项的题目时，阈值、载荷和截距只能一起检验。') : steady ? T('With three answers equal thresholds are no restriction, so that step always holds. ', '只有三个选项时，阈值相等不构成限制，这一步必然成立。') : ''}${T('“Holds” means ΔCFI ≥ −.010 and ΔRMSEA ≤ .015 compared with the model above (Cheung & Rensvold, 2002; Chen, 2007).', '“成立”指与上一个模型相比 ΔCFI ≥ −.010 且 ΔRMSEA ≤ .015（Cheung & Rensvold, 2002；Chen, 2007）。')}${v.ordinal ? T(' These limits were derived for continuous items.', '这两个界限是针对连续题目提出的。') : ''}`,
   };
 }
 
@@ -352,7 +356,8 @@ export function compareTable(list: Compared[], lang: Lang): Table {
   const base = list[0]?.model.name ?? '';
   // WLSMV has no AIC, BIC or χ² difference: leave those columns out
   const bare = !!list[0]?.r && list[0].r.fit.aic === null;
-  const cut = (row: string[]) => (bare ? [...row.slice(0, 7), row[12]] : row);
+  const tested = list.some((x) => x.diff);
+  const cut = (row: string[]) => (bare ? [...row.slice(0, 7), ...(tested ? row.slice(9, 12) : []), row[12]] : row);
   return {
     title: zh ? '模型比较' : 'Comparison of models',
     sheet: zh ? '模型比较' : 'Models',
@@ -366,7 +371,7 @@ export function compareTable(list: Compared[], lang: Lang): Table {
       }),
     ].map(cut),
     note: list.some((x) => x.indicesOnly)
-      ? zh ? `Δ：与“${base}”相比。WLSMV 没有 AIC、BIC，调整后的 χ² 也不能相减，请比较 CFI、RMSEA 和 SRMR。` : `Δ: compared with “${base}”. WLSMV has no AIC or BIC, and its adjusted χ² values cannot be subtracted: compare CFI, RMSEA and SRMR.`
+      ? zh ? `Δ：与“${base}”相比。WLSMV 没有 AIC、BIC。${tested ? 'Δχ² 是用 Satorra（2000）的方法重新算的，不等于两个 χ² 之差，只用于嵌套模型。' : '调整后的 χ² 不能相减，请比较 CFI、RMSEA 和 SRMR。'}` : `Δ: compared with “${base}”. WLSMV has no AIC or BIC${tested ? '. Δχ² is calculated by the method of Satorra (2000), is not the difference of the two χ², and is given for nested models only.' : ', and its adjusted χ² values cannot be subtracted: compare CFI, RMSEA and SRMR.'}`
       : zh ? `Δ：与“${base}”相比。Δχ² 只用于嵌套模型。AIC、BIC 越小越好。` : `Δ: compared with “${base}”. Δχ² is given for nested models only. Lower AIC and BIC are better.`,
   };
 }
@@ -383,7 +388,7 @@ export function compareText(list: Compared[], lang: Lang): string {
       if (!usableResult(x.r)) return zh ? `“${X}”没有可用的解。` : `“${X}” has no usable solution.`;
       if (x.why === 'variables') return zh ? `“${X}”与“${B}”的观测变量不同，χ²、AIC、BIC 都不能比较。` : `“${X}” has other observed variables than “${B}”, so neither χ² nor AIC and BIC can be compared.`;
       if (x.why === 'rows') return zh ? `“${X}”使用的行数（${x.r!.n}）与“${B}”（${b.r!.n}）不同，不能直接比较。` : `“${X}” uses ${x.r!.n} rows and “${B}” ${b.r!.n}, so they cannot be compared.`;
-      if (x.indicesOnly) {
+      if (x.indicesOnly && !x.diff) {
         const k = (r: Result) => r.fit.scaled ?? r.fit;
         const say = (r: Result) => `CFI = ${num1(k(r).cfi, 3)}${zh ? '，' : ', '}RMSEA = ${num1(k(r).rmsea, 3)}`;
         const d = x.dCfi ?? 0;
@@ -418,6 +423,43 @@ export function safeNames(names: string[]): Map<string, string> {
     out.set(n, s);
   }
   return out;
+}
+
+/** The steps for ordinal items in several groups, for models where Semsmith takes them; else null */
+function ordinalScript(p: Project, m0: Model, given: Model): string[] | null {
+  const o = p.options;
+  const q = (s: string) => JSON.stringify(s);
+  const m = measurementPart(m0);
+  const nm = new Map(m.nodes.map((n) => [n.id, n.name]));
+  const loads = m.edges.filter((e) => e.kind === 'load');
+  const factors = m.nodes.filter((n) => n.kind === 'latent');
+  const items = m.nodes.filter((n) => n.kind === 'observed');
+  const kinds = new Map(ordinalNames(p, given).map((x) => [x.name, x.ordinal]));
+  const old = new Map(given.nodes.map((n) => [n.id, n.name]));
+  if (!items.length || items.some((n) => !kinds.get(old.get(n.id)!) || n.varFixed !== undefined || n.varLabel) || loads.some((e) => factors.some((f) => f.id === e.to) || e.fixed !== undefined || e.label) || factors.some((f) => f.varFixed !== undefined)) return null;
+  const covs = m.edges.filter((e) => e.kind === 'cov');
+  return [
+    '', `# Measurement invariance across ${o.group}, items as ordinal (Wu and Estabrook 2016)`,
+    `factors <- list(${factors.map((f) => `${f.name} = c(${loads.filter((e) => e.from === f.id).map((e) => q(nm.get(e.to)!)).join(', ')})`).join(', ')})`,
+    `covariances <- c(${covs.map((e) => q(`${nm.get(e.from)} ~~ ${e.fixed !== undefined ? `${e.fixed}*` : ''}${nm.get(e.to)}`)).join(', ')})`,
+    `items <- unique(unlist(factors)); d <- data[complete.cases(data[c(items, ${q(o.group!)})]), ]; groups <- length(unique(d[[${q(o.group!)}]]))`,
+    'answers <- sapply(items, function(x) length(unique(d[[x]])))',
+    'inv.model <- function(equal) {',
+    '  each <- function(f) paste0("c(", paste(sapply(seq_len(groups), f), collapse = ","), ")*")',
+    '  has <- function(x) x %in% equal; s <- covariances; used <- c()',
+    '  for (f in names(factors)) s <- c(s, paste(f, "=~", paste(sapply(seq_along(factors[[f]]), function(i) { x <- factors[[f]][i]; paste0(if (i == 1) each(function(g) 1) else each(function(g) paste0("l_", f, "_", x, if (!has("loadings")) paste0("_", g))), x) }), collapse = " + ")), paste0(f, " ~~ ", f), paste0(f, " ~ ", each(function(g) if (g == 1 || !has("intercepts")) 0 else "NA"), "1"))',
+    '  if (length(factors) > 1) for (pair in combn(names(factors), 2, simplify = FALSE)) if (!any(grepl(paste0("^(", pair[1], " ~~ .*", pair[2], "|", pair[2], " ~~ .*", pair[1], ")$"), covariances))) s <- c(s, paste(pair[1], "~~", pair[2]))',
+    '  for (x in items) s <- c(s, paste(x, "|", paste(sapply(seq_len(answers[[x]] - 1), function(k) paste0(each(function(g) paste0("t_", x, "_", k, if (!has("thresholds")) paste0("_", g))), "t", k)), collapse = " + ")),',
+    '    paste0(x, " ~ ", each(function(g) if (g == 1 || !has("thresholds") || has("intercepts")) 0 else "NA"), "1"),',
+    '    if (has("residuals")) paste0(x, " ~~ ", each(function(g) 1), x) else paste0(x, " ~*~ ", each(function(g) if (g == 1 || !has("thresholds")) 1 else "NA"), x))',
+    '  s',
+    '}',
+    `inv <- function(...) lavaan(inv.model(c(...)), data = d, group = ${q(o.group!)}, ordered = items, estimator = "WLSMV", parameterization = if ("residuals" %in% c(...)) "theta" else "delta", observed.information = "h1")`,
+    'steps <- if (any(answers == 2)) list(configural = inv(), scalar = inv("thresholds", "loadings", "intercepts"), strict = inv("thresholds", "loadings", "intercepts", "residuals")) else',
+    '  list(configural = inv(), thresholds = inv("thresholds"), metric = inv("thresholds", "loadings"), scalar = inv("thresholds", "loadings", "intercepts"), strict = inv("thresholds", "loadings", "intercepts", "residuals"))',
+    'sapply(steps, fitMeasures, c("chisq.scaled", "df", "cfi.scaled", "rmsea.scaled", "srmr"))',
+    'for (i in seq_along(steps)[-1]) print(lavTestLRT(steps[[i - 1]], steps[[i]], method = "satorra.2000"))',
+  ];
 }
 
 /** R code that fits exactly the same model in lavaan. */
@@ -495,7 +537,8 @@ export function rScript(p: Project, given: Model): string {
     const b = [...(o.estimator === 'wlsmv' ? args.filter((x) => !x.startsWith('observed')) : base), ...(o.estimator === 'fiml' ? ['missing = "fiml"', 'int.ov.free = TRUE'] : []), 'se = "bootstrap"', `bootstrap = ${o.bootstrap}`];
     lines.push('', '# Bootstrap intervals; they differ a little between programs because the random samples do', `set.seed(${o.seed})`, `boot <- lavaan(${b.join(',\n               ')})`, `parameterEstimates(boot, boot.ci.type = "bca.simple", level = ${o.ciLevel}, standardized = TRUE)`);
   }
-  if (o.group && raw && m0.edges.some((e) => e.kind === 'load')) {
+  if (o.group && raw && o.estimator === 'wlsmv' && ordinalScript(p, m0, given)) lines.push(...ordinalScript(p, m0, given)!);
+  else if (o.group && raw && m0.edges.some((e) => e.kind === 'load')) {
     const cfa = writeSyntax(measurementPart(m0), 'marker').split('\n').map((l) => '  ' + l);
     lines.push('', `# Measurement invariance across ${o.group}${o.estimator === 'wlsmv' ? ' (maximum likelihood: the items are taken as continuous here)' : ''}`, "cfa.model <- '", ...cfa, "'", `inv <- function(equal) cfa(cfa.model, data = data, auto.fix.first = FALSE, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, 'steps <- list(configural = inv(""), metric = inv("loadings"), scalar = inv(c("loadings", "intercepts")), strict = inv(c("loadings", "intercepts", "residuals")))', 'sapply(steps, fitMeasures, c("chisq", "df", "cfi", "rmsea", "srmr", "bic"))');
   }

@@ -289,7 +289,7 @@ export function GroupsPage({ ctx, value, paths, onResult }: { ctx: Ctx; value: I
       <div className="page-head">
         <h2>{L('Compare groups', '多组比较')}</h2>
       </div>
-      <p className="muted small">{L('Measurement invariance: do the items measure the same thing in every group? Four models are fitted, each stricter than the last. Compare factor means between groups only if scalar invariance holds.', '各组的题目测的是同一个东西吗？依次拟合四个越来越严格的模型。只有强不变性（截距相等）成立时，才能比较各组的潜变量均值。')}</p>
+      <p className="muted small">{p.options.estimator === 'wlsmv' ? L('Measurement invariance: do the items measure the same thing in every group? The models become stricter step by step; ordinal items have a step of their own for the thresholds. Compare factor means between groups only if scalar invariance holds. Paths are compared by maximum likelihood.', '各组的题目测的是同一个东西吗？依次拟合越来越严格的模型；有序题目多一步，检验阈值是否相等。只有强不变性成立时，才能比较各组的潜变量均值。各组路径的比较用最大似然法。') : L('Measurement invariance: do the items measure the same thing in every group? Four models are fitted, each stricter than the last. Compare factor means between groups only if scalar invariance holds.', '各组的题目测的是同一个东西吗？依次拟合四个越来越严格的模型。只有强不变性（截距相等）成立时，才能比较各组的潜变量均值。')}</p>
       <div className="query-bar">
         <label className="inline-field">
           {L('Groups', '分组变量')}
