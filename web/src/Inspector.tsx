@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, Info, OctagonAlert, Trash2, Table2 } from 'lucide-react';
 import { DEFAULT_DIAGRAM, coef, starsOf, type DiagramOptions } from '../../core/diagram.ts';
-import type { Estimate, Result } from '../../core/results.ts';
+import { ordinalNames, type Estimate, type Result } from '../../core/results.ts';
 import { num, num1, pText, verdicts } from '../../core/report.ts';
 import type { Options } from '../../core/model.ts';
 import { errText, L } from './i18n.ts';
@@ -46,7 +46,7 @@ export function FitCard({ r }: { r: Result }) {
   return (
     <table className="fit-card">
       <tbody>
-        {row(s ? 'SB χ²' : 'χ²', num(s ? s.chisq : f.chisq, 2), undefined, `df = ${f.df}, p ${pText(s ? s.p : f.p).startsWith('<') ? pText(s ? s.p : f.p) : `= ${pText(s ? s.p : f.p)}`}`)}
+        {row(s && s.shift === undefined ? 'SB χ²' : 'χ²', num(s ? s.chisq : f.chisq, 2), undefined, `df = ${f.df}, p ${pText(s ? s.p : f.p).startsWith('<') ? pText(s ? s.p : f.p) : `= ${pText(s ? s.p : f.p)}`}`)}
         {row('χ²/df', num((s ? s.chisq : f.chisq) / f.df, 2), 'chisqDf')}
         {row('CFI', num1(s ? s.cfi : f.cfi, 3), 'cfi')}
         {row('TLI', num1(s ? s.tli : f.tli, 3), 'tli')}
@@ -128,7 +128,7 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
               )}
               {rel && rel.alpha !== null && (
                 <tr>
-                  <th>Cronbach α</th>
+                  <th>{r?.ordinal ? L('Ordinal α', '有序 α') : 'Cronbach α'}</th>
                   <td className="num">{num1(rel.alpha, 3)}</td>
                 </tr>
               )}
@@ -303,6 +303,26 @@ export function Inspector({ ctx, selected, select, diagram, setDiagram, remove, 
   );
 }
 
+/** Which variables WLSMV takes as ordinal; a click changes one. */
+function OrdinalList({ ctx }: { ctx: Ctx }) {
+  const { p, m, setOptions } = ctx;
+  const list = m ? ordinalNames(p, m) : [];
+  if (!list.length) return null;
+  const n = list.filter((x) => x.ordinal).length;
+  return (
+    <div className="ordinal-list">
+      <p className="small muted">{L(`Treated as ordinal: ${n} of ${list.length}. Click a variable to change it.`, `按有序选项处理：${n} / ${list.length}。点一下可以更改。`)}</p>
+      <div className="toggles">
+        {list.map((x) => (
+          <button key={x.name} type="button" className={x.ordinal ? 'toggle on' : 'toggle'} aria-pressed={x.ordinal} title={L(`${x.categories > 50 ? 'More than 50' : x.categories} different values; ${x.ordinal ? 'ordinal' : 'continuous'}`, `${x.categories > 50 ? '50 个以上' : `${x.categories} 个`}不同取值；${x.ordinal ? '有序' : '连续'}`)} onClick={() => setOptions({ measure: { ...p.options.measure, [x.name]: x.ordinal ? 'continuous' : 'ordinal' } })}>
+            {x.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function EstimationSettings({ ctx }: { ctx: Ctx }) {
   const { p, setOptions } = ctx;
   const o = p.options;
@@ -320,6 +340,7 @@ export function EstimationSettings({ ctx }: { ctx: Ctx }) {
                 ? [
                     { value: 'mlm' as const, label: L('Robust ML (non-normal data)', '稳健 ML（非正态数据）') },
                     { value: 'fiml' as const, label: L('FIML (missing data)', 'FIML（有缺失）') },
+                    { value: 'wlsmv' as const, label: L('Ordinal (WLSMV)', '有序选项（WLSMV）') },
                   ]
                 : []),
             ]}
@@ -327,6 +348,7 @@ export function EstimationSettings({ ctx }: { ctx: Ctx }) {
           />
         </span>
       </label>
+      {raw && o.estimator === 'wlsmv' && <OrdinalList ctx={ctx} />}
       {raw && (
         <label className="row" title={L('Resamples for confidence intervals, recommended for indirect effects', '用于置信区间的重复抽样次数，间接效应建议使用')}>
           <span className="row-label">{L('Bootstrap', '自助法')}</span>

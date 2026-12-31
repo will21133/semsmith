@@ -28,6 +28,8 @@ export interface PathComparison {
   equal: { fit: FitIndices; dChisq: number; dDf: number; p: number | null };
   paths: GroupPath[];
   /** For models with factors: do equal loadings hold (ΔCFI ≥ −.010, ΔRMSEA ≤ .015)? */
+  /** WLSMV was chosen, but groups are compared with maximum likelihood */
+  asContinuous?: boolean;
   metric?: { holds: boolean; dCfi: number; dRmsea: number };
   dropped: number;
 }
@@ -96,5 +98,6 @@ export function comparePaths(p: Pick<Project, 'data' | 'options'>, m: Model, gro
     paths: list,
     ...(metric ? { metric: { ...metric, holds: metric.dCfi >= -0.01 && metric.dRmsea <= 0.015 } } : {}),
     dropped: sample.dropped,
+    ...(p.options.estimator === 'wlsmv' ? { asContinuous: true } : {}),
   };
 }

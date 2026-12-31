@@ -181,7 +181,7 @@ export function makeSample(data: Data | null, names: string[], options: Options,
   const p = names.length;
   if (data.kind === 'cov') {
     if (group) throw new UserError('Comparing groups needs raw data, not a covariance matrix.', '多组比较需要原始数据，不能用协方差矩阵。');
-    if (options.estimator !== 'ml') throw new UserError('Robust estimation and FIML need raw data. With a covariance matrix, use ML.', '稳健估计和 FIML 需要原始数据。使用协方差矩阵时请选 ML。');
+    if (options.estimator !== 'ml') throw new UserError('Robust estimation, WLSMV and FIML need raw data. With a covariance matrix, use ML.', '稳健估计、WLSMV 和 FIML 需要原始数据。使用协方差矩阵时请选 ML。');
     const idx = names.map((v) => {
       const i = data.names.indexOf(v);
       if (i < 0) throw new UserError(`The covariance matrix has no variable “${v}”.`, `协方差矩阵里没有变量“${v}”。`);
@@ -213,8 +213,8 @@ export function makeSample(data: Data | null, names: string[], options: Options,
     if (keep.length <= p) {
       const g = value ? ` (${group} = ${value})` : '';
       throw new UserError(
-        `Only ${keep.length} complete rows${g} for ${p} variables; that is not enough to estimate a model.${dropped ? ' Many rows have missing values: check the missing-value codes, or choose FIML to use incomplete rows.' : ''}`,
-        `${p} 个变量只有 ${keep.length} 行完整数据${g}，不足以估计模型。${dropped ? '很多行有缺失值：请检查缺失值代码，或改用 FIML 以利用不完整的行。' : ''}`,
+        `Only ${keep.length} complete rows${g} for ${p} variables; that is not enough to estimate a model.${dropped ? ` Many rows have missing values: check the missing-value codes${options.estimator === 'wlsmv' ? '' : ', or choose FIML to use incomplete rows'}.` : ''}`,
+        `${p} 个变量只有 ${keep.length} 行完整数据${g}，不足以估计模型。${dropped ? `很多行有缺失值：请检查缺失值代码${options.estimator === 'wlsmv' ? '' : '，或改用 FIML 以利用不完整的行'}。` : ''}`,
       );
     }
     return groupFromRows(value, a, keep.length, p, fiml);

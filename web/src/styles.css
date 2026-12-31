@@ -1561,6 +1561,38 @@ tr:hover .icon-btn.hover,
   cursor: pointer;
   color: var(--muted);
 }
+.ordinal-list {
+  margin: 2px 0 8px;
+}
+.ordinal-list p {
+  margin: 0 0 6px;
+}
+.toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 132px;
+  overflow-y: auto;
+}
+.toggle {
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 1px 7px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toggle.on {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .new-row {
   display: flex;
   align-items: center;

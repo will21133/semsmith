@@ -82,7 +82,7 @@ export function parseSyntax(text: string, prev?: Model): Model {
       equal.push([a, b]);
     } else if (/<~/.test(line)) err(line, 'Formative factors (<~) are not supported', '不支持形成型潜变量（<~）');
     else if (/[<>]/.test(line)) err(line, 'Inequality constraints are not supported', '不支持不等式约束');
-    else if (/\|/.test(line)) err(line, 'Thresholds of ordinal variables are not supported', '不支持有序变量的阈值');
+    else if (/\|/.test(line)) err(line, 'Thresholds are not written in Semsmith; the method “Ordinal (WLSMV)” estimates them automatically', '不需要写阈值；选择“有序选项（WLSMV）”后会自动估计');
     else if ((m = line.match(/^(.+?)(=~|~~|~)(.+)$/))) {
       const op = m[2];
       const left = splitTop(m[1], '+').map((x) => x.trim());
@@ -160,8 +160,21 @@ function splitTop(s: string, ch: string): string[] {
   return [...out, cur];
 }
 
+/** Observed variables without incoming arrows that covary with each other only, by the automatic covariances. */
+export function covariateIds(m: Model): Set<string> {
+  const endo = endogenous(m);
+  const x = new Set(m.nodes.filter((n) => n.kind === 'observed' && !endo.has(n.id) && n.varFixed === undefined && !n.varLabel).map((n) => n.id));
+  const pairs: [string, string][] = [...m.edges.filter((e) => e.kind === 'cov').map((e): [string, string] => [e.from, e.to]), ...autoCovariances(m)];
+  for (const e of m.edges) if (e.kind === 'cov') (x.delete(e.from), x.delete(e.to));
+  for (let again = true; again; ) {
+    again = false;
+    for (const [a, b] of pairs) if (x.has(a) !== x.has(b)) { x.delete(a); x.delete(b); again = true; }
+  }
+  return x;
+}
+
 /** The model as lavaan syntax. With `explicit`, automatic covariances and the scale of each factor are written out, so that lavaan() fits exactly the same model. */
-export function writeSyntax(m0: Model, explicit?: Options['scale']): string {
+export function writeSyntax(m0: Model, explicit?: Options['scale'], conditional = false): string {
   const q = (s: string) => (NAME.test(s) ? s : `"${s}"`);
   let m: Model = { ...m0, nodes: m0.nodes.map((n) => ({ ...n, name: q(n.name) })) };
   if (explicit) {
@@ -169,6 +182,7 @@ export function writeSyntax(m0: Model, explicit?: Options['scale']): string {
     m = { ...m, nodes: m.nodes.map((n) => (unitVar.has(n.id) ? { ...n, varFixed: 1 } : n)), edges: m.edges.map((e) => (marker.has(e.id) ? { ...e, fixed: 1 } : e)) };
   }
   const name = new Map(m.nodes.map((n) => [n.id, n.name]));
+  const given = conditional ? covariateIds(m) : undefined;
   // A fixed arrow cannot carry a label in lavaan: its value takes the label's place in the defined parameters
   const freeLabels = new Set(m.edges.filter((e) => e.fixed === undefined).map((e) => e.label));
   const held = new Map(m.edges.filter((e) => e.fixed !== undefined && e.label && !freeLabels.has(e.label)).map((e) => [e.label!, e.fixed!]));
@@ -185,7 +199,11 @@ export function writeSyntax(m0: Model, explicit?: Options['scale']): string {
   }
   for (const n of m.nodes) if (n.varFixed !== undefined || n.varLabel) lines.push(`${n.name} ~~ ${mod({ fixed: n.varFixed, label: n.varLabel })}${n.name}`);
   for (const e of m.edges) if (e.kind === 'cov') lines.push(`${name.get(e.from)} ~~ ${mod(e)}${name.get(e.to)}`);
-  if (explicit) for (const [a, b] of autoCovariances(m)) lines.push(`${name.get(a)} ~~ ${name.get(b)}`);
+  if (explicit) for (const [a, b] of autoCovariances(m)) {
+    // A covariate that only covaries with other covariates is taken as given (WLSMV): lavaan does that when no line mentions it
+    if (given?.has(a) && given.has(b)) continue;
+    lines.push(`${name.get(a)} ~~ ${name.get(b)}`);
+  }
   for (const d of m.defined) lines.push(`${d.name} := ${plug(d.expr)}`);
   return lines.join('\n');
 }

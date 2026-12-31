@@ -1,6 +1,6 @@
 // Results as text and tables for a paper, in English or Chinese, and an R (lavaan) script that reproduces the analysis.
 import { APP_VERSION, indicatorIds, type Edge, type Model, type Options, type Project } from './model.ts';
-import type { Effect, Estimate, FitIndices, Result } from './results.ts';
+import { ordinalNames, type Effect, type Estimate, type FitIndices, type Result } from './results.ts';
 import { measurementPart, type Invariance } from './invariance.ts';
 import type { PathComparison } from './groups.ts';
 import { usableResult, type Compared } from './compare.ts';
@@ -35,7 +35,7 @@ export function fitSentence(r: Result, lang: Lang): string {
   const m = s ? s.rmsea : f.rmsea;
   const lo = s ? s.rmseaLo : f.rmseaLo;
   const hi = s ? s.rmseaHi : f.rmseaHi;
-  const chi = s ? 'SBχ²' : 'χ²';
+  const chi = s && s.shift === undefined ? 'SBχ²' : 'χ²';
   const core = `${chi}(${f.df}${lang === 'zh' ? '' : `, N = ${f.n}`}) = ${num(X, 2)}, ${pEq(p)}, CFI = ${num1(c, 3)}, TLI = ${num1(t, 3)}, RMSEA = ${num1(m, 3)}, 90% CI [${num1(lo, 3)}, ${num1(hi, 3)}], SRMR = ${num1(f.srmr, 3)}`;
   if (lang === 'zh') return `模型拟合指标为：${core.replace(/, /g, '，').replace(/\[(.+?)，(.+?)\]/, '[$1, $2]')}。`;
   return `The model fit was ${core}.`;
@@ -45,6 +45,7 @@ const estimatorText = (r: Result, o: Options, lang: Lang) => {
   const zh = lang === 'zh';
   if (r.estimator === 'mlm') return zh ? '稳健最大似然法（Satorra–Bentler 校正 χ² 和稳健标准误）' : 'robust maximum likelihood (Satorra–Bentler scaled χ² and robust standard errors)';
   if (r.estimator === 'fiml') return zh ? '全信息最大似然法（FIML），利用所有不完整的个案' : 'full information maximum likelihood (FIML), which uses incomplete cases';
+  if (r.estimator === 'wlsmv') return zh ? '加权最小二乘法（WLSMV：基于多分格相关的对角加权最小二乘，均值与方差调整的 χ² 和稳健标准误）' : 'the WLSMV estimator (diagonally weighted least squares on polychoric correlations, with a mean- and variance-adjusted χ² and robust standard errors)';
   void o;
   return zh ? '最大似然法' : 'maximum likelihood';
 };
@@ -67,6 +68,13 @@ export function reportText(p: Pick<Project, 'options' | 'data'>, m: Model, r: Re
   );
   // What was done to the data and which constraints were set
   const did: string[] = [];
+  if (r.ordinal) {
+    const q = r.ordinal;
+    const k = q.variables.map((v) => v.categories.length);
+    const range = Math.min(...k) === Math.max(...k) ? String(k[0]) : `${Math.min(...k)}–${Math.max(...k)}`;
+    const list = (x: string[]) => (x.length > 12 ? `${x.length} ${zh ? '个变量' : 'variables'}` : x.join(zh ? '、' : ', '));
+    did.push(zh ? `${list(q.variables.map((v) => v.name))} 按有序变量处理（${range} 个选项）${q.continuous.length ? `，${list(q.continuous)} 按连续变量处理` : ''}` : `${list(q.variables.map((v) => v.name))} ${q.variables.length > 1 ? 'were' : 'was'} treated as ordinal (${range} categories)${q.continuous.length ? `, ${list(q.continuous)} as continuous` : ''}`);
+  }
   if (p.data?.kind === 'raw') {
     const codes = p.data.missingCodes;
     if (codes.length) did.push(zh ? `数值 ${codes.join('、')} 按缺失处理` : `${codes.length > 1 ? 'The values' : 'The value'} ${codes.join(', ')} ${codes.length > 1 ? 'were' : 'was'} treated as missing`);
@@ -158,7 +166,13 @@ export function tables(r: Result, lang: Lang): Table[] {
   if (f.df > 0) {
     const head = ['χ²', 'df', 'p', 'χ²/df', 'CFI', 'TLI', 'RMSEA', '90% CI', 'SRMR', 'AIC', 'BIC'];
     const row = (X: number, p: number | null, c: number | null, t: number | null, m: number | null, lo: number | null, hi: number | null) => [num(X), String(f.df), pText(p), num(X / f.df, 2), num1(c, 3), num1(t, 3), num1(m, 3), `[${num1(lo, 3)}, ${num1(hi, 3)}]`, num1(f.srmr, 3), num(f.aic, 1), num(f.bic, 1)];
-    out.push({
+    if (s?.shift !== undefined) out.push({
+      title: T('Model fit', '模型拟合'),
+      // No likelihood, so no AIC and BIC
+      rows: [head.slice(0, 9), row(s.chisq, s.p, s.cfi, s.tli, s.rmsea, s.rmseaLo, s.rmseaHi).slice(0, 9)],
+      note: T(`N = ${f.n}. WLSMV: χ² is mean- and variance-adjusted (scaling factor ${num(s.factor)}, shift ${num(s.shift)}); CFI, TLI and RMSEA are calculated from it. χ² differences between models must not be calculated by subtraction.`, `N = ${f.n}。WLSMV：χ² 经过均值与方差调整（校正因子 ${num(s.factor)}，平移量 ${num(s.shift)}），CFI、TLI、RMSEA 由它算出。两个模型的 χ² 不能直接相减做差异检验。`),
+    });
+    else out.push({
       title: T('Model fit', '模型拟合'),
       rows: s ? [['', ...head], [T('ML', 'ML'), ...row(f.chisq, f.p, f.cfi, f.tli, f.rmsea, f.rmseaLo, f.rmseaHi)], [T('Robust (Satorra–Bentler)', '稳健（Satorra–Bentler）'), ...row(s.chisq, s.p, s.cfi, s.tli, s.rmsea, s.rmseaLo, s.rmseaHi)]] : [head, row(f.chisq, f.p, f.cfi, f.tli, f.rmsea, f.rmseaLo, f.rmseaHi)],
       note: `N = ${f.n}${s ? T(`; scaling factor = ${num(s.factor)}`, `；校正因子 = ${num(s.factor)}`) : ''}`,
@@ -171,7 +185,7 @@ export function tables(r: Result, lang: Lang): Table[] {
     out.push({
       title: T('Measurement model', '测量模型'),
       rows: [
-        [T('Factor', '潜变量'), T('Indicator', '指标'), T('Std. loading', '标准化载荷'), T('Loading', '载荷'), 'SE', 'z', 'p', "Cronbach's α", 'CR', 'AVE'],
+        [T('Factor', '潜变量'), T('Indicator', '指标'), T('Std. loading', '标准化载荷'), T('Loading', '载荷'), 'SE', 'z', 'p', r.ordinal ? T('Ordinal α', '有序 α') : "Cronbach's α", 'CR', 'AVE'],
         ...load.map((e) => {
           const first = e.lhs !== last;
           last = e.lhs;
@@ -179,7 +193,7 @@ export function tables(r: Result, lang: Lang): Table[] {
           return [first ? e.lhs : '', e.rhs, num1(e.std, 3), num(e.est) + (e.free ? '' : T(' (fixed)', '（固定）')), num(e.se), num(e.z, 2), e.free ? pText(e.p) : '–', x ? num1(x.alpha, 3) : '', x ? num1(x.cr, 3) : '', x ? num1(x.ave, 3) : ''];
         }),
       ],
-      ...(load.some((e) => !e.free && e.est === 1) ? { note: T('(fixed): held at 1 to give the factor its scale, so it has no test. Its standardised loading is estimated like the others.', '（固定）：固定为 1 以确定潜变量的单位，因此没有显著性检验；其标准化载荷照常估计。') } : {}),
+      ...(load.some((e) => !e.free && e.est === 1) || r.ordinal ? { note: [...(load.some((e) => !e.free && e.est === 1) ? [T('(fixed): held at 1 to give the factor its scale, so it has no test. Its standardised loading is estimated like the others.', '（固定）：固定为 1 以确定潜变量的单位，因此没有显著性检验；其标准化载荷照常估计。')] : []), ...(r.ordinal ? [T('α, CR and AVE describe the latent responses behind the ordinal answers (α from the polychoric correlations, “ordinal alpha”); a sum score of the raw answers is usually less reliable.', 'α、CR、AVE 描述的是有序回答背后的潜在反应（α 由多分格相关计算，即“有序 α”）；直接把原始分相加得到的量表分，信度通常更低。')] : [])].join(' ') } : {}),
     });
   }
   const reg = r.estimates.filter((e) => e.role === 'regression');
@@ -225,6 +239,27 @@ export function tables(r: Result, lang: Lang): Table[] {
     const L = r.latentCor;
     out.push({ title: T('Discriminant validity: factor correlations with √AVE on the diagonal (Fornell–Larcker)', '区分效度：潜变量相关，对角线为 √AVE（Fornell–Larcker）'), sheet: T('Discriminant validity', '区分效度'), rows: [['', ...L.names], ...L.names.map((n, i) => [n, ...L.names.map((_, j) => (j > i ? '' : num1(L.cor[i][j], 3)))])] });
     if (L.htmt.some((x) => x.some((v) => v !== null))) out.push({ title: T('Heterotrait–monotrait ratio (HTMT)', '异质-单质比率（HTMT）'), sheet: 'HTMT', rows: [['', ...L.names], ...L.names.map((n, i) => [n, ...L.names.map((_, j) => (j >= i ? '' : num1(L.htmt[i][j], 3)))])], note: T('Values below .85 (or .90) are usually taken as support for discriminant validity.', '通常认为低于 .85（或 .90）支持区分效度。') });
+  }
+  if (r.ordinal) {
+    const q = r.ordinal;
+    const most = Math.max(...q.variables.map((v) => v.thresholds.length));
+    out.push({
+      title: T('Ordinal variables: answers and thresholds', '有序变量：各选项人数与阈值'),
+      sheet: T('Thresholds', '阈值'),
+      rows: [
+        [T('Variable', '变量'), T('Categories', '选项'), T('Answers', '人数'), ...Array.from({ length: most }, (_, k) => `τ${k + 1} (SE)`)],
+        ...q.variables.map((v) => [v.name, v.categories.join(' / '), v.counts.join(' / '), ...Array.from({ length: most }, (_, k) => (v.thresholds[k] ? `${num(v.thresholds[k].est)} (${num(v.thresholds[k].se)})` : ''))]),
+      ],
+      note: T(`Thresholds are the cut points between neighbouring answers on the latent response${q.covariates.length ? `, where ${q.covariates.join(', ')} = 0` : ''}.`, `阈值是相邻选项在潜在反应上的分界点${q.covariates.length ? `（${q.covariates.join('、')} 取 0 时）` : ''}。`),
+    });
+    const C = q.correlations;
+    const mixed = q.continuous.length > 0;
+    if (C.names.length <= 40) out.push({
+      title: mixed ? T('Correlations of the latent responses (polychoric, polyserial, Pearson)', '潜在反应的相关（多分格、多序列与皮尔逊相关）') : T('Polychoric correlations', '多分格相关'),
+      sheet: T('Polychoric correlations', '多分格相关'),
+      rows: [['', ...C.names], ...C.names.map((n, i) => [n, ...C.names.map((_, j) => (j > i ? '' : j === i ? '1' : num1(C.cor[i][j], 3)))])],
+      ...(q.covariates.length ? { note: T(`Given ${q.covariates.join(', ')}.`, `已控制 ${q.covariates.join('、')}。`) } : {}),
+    });
   }
   if (r.mi.length) out.push({ title: T('Largest modification indices', '最大的修正指数'), rows: [[T('Parameter', '参数'), 'MI', T('Expected change', '预期变化'), T('Std. change', '标准化变化')], ...r.mi.slice(0, 15).map((x) => [`${x.lhs} ${x.op} ${x.rhs}`, num(x.mi, 2), num(x.epc), num(x.stdEpc)])], note: T('Add a parameter only when theory supports it, and say so in the paper.', '只有理论支持时才增加参数，并在论文中说明。') });
   return out;
@@ -287,7 +322,7 @@ export function pathsTable(v: PathComparison, lang: Lang): Table {
       ...v.paths.map((x) => [`${x.from} → ${x.to}`, ...x.est.flatMap((e) => [num1(e.std) + star(e.p), `${num(e.b)} (${num(e.se)})`]), num(x.dChisq, 2), String(x.dDf), pText(x.p), x.p !== null && x.p < 0.05 ? (zh ? '是' : 'yes') : zh ? '否' : 'no']),
       [zh ? '所有路径' : 'All paths together', ...v.groups.flatMap(() => ['', '']), num(v.equal.dChisq, 2), String(v.equal.dDf), pText(v.equal.p), v.equal.p !== null && v.equal.p < 0.05 ? (zh ? '是' : 'yes') : zh ? '否' : 'no'],
     ],
-    note: `${v.groups.map((g) => `${groupName(v.group, g.value)}: n = ${g.n}`).join('; ')}. ${zh ? `${v.metric ? '载荷设为各组相等。' : ''}Δχ²：把该路径设为各组相等后 χ² 增加多少。* p < .05，** p < .01，*** p < .001。` : `${v.metric ? 'Loadings are held equal. ' : ''}Δχ²: how much χ² rises when the path is held equal across the groups. * p < .05, ** p < .01, *** p < .001.`}`,
+    note: `${v.groups.map((g) => `${groupName(v.group, g.value)}: n = ${g.n}`).join('; ')}. ${v.asContinuous ? (zh ? '用最大似然法估计，题目按连续变量处理。' : 'Estimated by maximum likelihood, which takes the items as continuous. ') : ''}${zh ? `${v.metric ? '载荷设为各组相等。' : ''}Δχ²：把该路径设为各组相等后 χ² 增加多少。* p < .05，** p < .01，*** p < .001。` : `${v.metric ? 'Loadings are held equal. ' : ''}Δχ²: how much χ² rises when the path is held equal across the groups. * p < .05, ** p < .01, *** p < .001.`}`,
   };
 }
 export function meansTable(v: Invariance, lang: Lang): Table | null {
@@ -307,7 +342,7 @@ export function invarianceTable(v: Invariance, lang: Lang): Table {
       [T('Model', '模型'), 'χ²', 'df', 'CFI', 'RMSEA', 'SRMR', 'BIC', 'Δχ²', 'Δdf', 'p', 'ΔCFI', 'ΔRMSEA', T('Holds', '成立')],
       ...v.steps.map((s) => [name[s.level], num(s.fit.chisq, 2), String(s.fit.df), num1(s.fit.cfi, 3), num1(s.fit.rmsea, 3), num1(s.fit.srmr, 3), num(s.fit.bic, 1), s.dChisq === undefined ? '' : num(s.dChisq, 2), s.dDf === undefined ? '' : String(s.dDf), s.dP === undefined ? '' : pText(s.dP), s.dCfi === undefined ? '' : num1(s.dCfi, 3), s.dRmsea === undefined ? '' : num1(s.dRmsea, 3), s.holds === undefined ? '' : s.holds ? T('yes', '是') : T('no', '否')]),
     ],
-    note: `${v.groups.map((g) => `${g.value}: n = ${g.n}`).join('; ')}. ${T('“Holds” means ΔCFI ≥ −.010 and ΔRMSEA ≤ .015 compared with the model above (Cheung & Rensvold, 2002; Chen, 2007).', '“成立”指与上一个模型相比 ΔCFI ≥ −.010 且 ΔRMSEA ≤ .015（Cheung & Rensvold, 2002；Chen, 2007）。')}`,
+    note: `${v.groups.map((g) => `${g.value}: n = ${g.n}`).join('; ')}. ${v.asContinuous ? T('Estimated by maximum likelihood, which takes the items as continuous. ', '这里用最大似然法估计，题目按连续变量处理。') : ''}${T('“Holds” means ΔCFI ≥ −.010 and ΔRMSEA ≤ .015 compared with the model above (Cheung & Rensvold, 2002; Chen, 2007).', '“成立”指与上一个模型相比 ΔCFI ≥ −.010 且 ΔRMSEA ≤ .015（Cheung & Rensvold, 2002；Chen, 2007）。')}`,
   };
 }
 
@@ -315,19 +350,24 @@ export function invarianceTable(v: Invariance, lang: Lang): Table {
 export function compareTable(list: Compared[], lang: Lang): Table {
   const zh = lang === 'zh';
   const base = list[0]?.model.name ?? '';
+  // WLSMV has no AIC, BIC or χ² difference: leave those columns out
+  const bare = !!list[0]?.r && list[0].r.fit.aic === null;
+  const cut = (row: string[]) => (bare ? [...row.slice(0, 7), row[12]] : row);
   return {
     title: zh ? '模型比较' : 'Comparison of models',
     sheet: zh ? '模型比较' : 'Models',
     rows: [
       [zh ? '模型' : 'Model', 'χ²', 'df', 'CFI', 'TLI', 'RMSEA', 'SRMR', 'AIC', 'BIC', 'Δχ²', 'Δdf', 'p', 'ΔCFI', 'ΔAIC'],
-      ...list.map((x) => {
+      ...list.map((x): string[] => {
         if (!usableResult(x.r)) return [x.model.name, zh ? '没有可用的解' : 'no usable solution', ...new Array(12).fill('')];
         const f = x.r!.fit;
         const s = f.scaled;
         return [x.model.name, num(s ? s.chisq : f.chisq, 2), String(f.df), num1(s ? s.cfi : f.cfi, 3), num1(s ? s.tli : f.tli, 3), num1(s ? s.rmsea : f.rmsea, 3), num1(f.srmr, 3), num(f.aic, 1), num(f.bic, 1), x.diff ? num(x.diff.dChisq, 2) : '', x.diff ? String(x.diff.dDf) : '', x.diff ? pText(x.diff.p) : '', x.dCfi !== undefined ? num1(x.dCfi, 3) : '', x.dAic !== undefined ? num(x.dAic, 1) : x.why ? (zh ? '不可比' : 'not comparable') : ''];
       }),
-    ],
-    note: zh ? `Δ：与“${base}”相比。Δχ² 只用于嵌套模型。AIC、BIC 越小越好。` : `Δ: compared with “${base}”. Δχ² is given for nested models only. Lower AIC and BIC are better.`,
+    ].map(cut),
+    note: list.some((x) => x.indicesOnly)
+      ? zh ? `Δ：与“${base}”相比。WLSMV 没有 AIC、BIC，调整后的 χ² 也不能相减，请比较 CFI、RMSEA 和 SRMR。` : `Δ: compared with “${base}”. WLSMV has no AIC or BIC, and its adjusted χ² values cannot be subtracted: compare CFI, RMSEA and SRMR.`
+      : zh ? `Δ：与“${base}”相比。Δχ² 只用于嵌套模型。AIC、BIC 越小越好。` : `Δ: compared with “${base}”. Δχ² is given for nested models only. Lower AIC and BIC are better.`,
   };
 }
 /** What the comparison says, in words. */
@@ -343,6 +383,12 @@ export function compareText(list: Compared[], lang: Lang): string {
       if (!usableResult(x.r)) return zh ? `“${X}”没有可用的解。` : `“${X}” has no usable solution.`;
       if (x.why === 'variables') return zh ? `“${X}”与“${B}”的观测变量不同，χ²、AIC、BIC 都不能比较。` : `“${X}” has other observed variables than “${B}”, so neither χ² nor AIC and BIC can be compared.`;
       if (x.why === 'rows') return zh ? `“${X}”使用的行数（${x.r!.n}）与“${B}”（${b.r!.n}）不同，不能直接比较。` : `“${X}” uses ${x.r!.n} rows and “${B}” ${b.r!.n}, so they cannot be compared.`;
+      if (x.indicesOnly) {
+        const k = (r: Result) => r.fit.scaled ?? r.fit;
+        const say = (r: Result) => `CFI = ${num1(k(r).cfi, 3)}${zh ? '，' : ', '}RMSEA = ${num1(k(r).rmsea, 3)}`;
+        const d = x.dCfi ?? 0;
+        return zh ? `“${X}”（${say(x.r!)}）与“${B}”（${say(b.r!)}）相比，${Math.abs(d) < 0.01 ? 'CFI 相差不到 .01，拟合没有实质差别' : `“${d > 0 ? X : B}”拟合更好`}。` : `“${X}” (${say(x.r!)}) against “${B}” (${say(b.r!)}): ${Math.abs(d) < 0.01 ? 'CFI differs by less than .01, which is no real difference' : `“${d > 0 ? X : B}” fits better`}.`;
+      }
       if (x.diff && x.diff.p !== null) {
         const more = x.r!.fit.df < b.r!.fit.df ? X : B;
         const less = more === X ? B : X;
@@ -431,26 +477,33 @@ export function rScript(p: Project, given: Model): string {
       extra.push(`${n} := ${c.map((e) => (e.fixed !== undefined ? String(e.fixed) : label.get(e.id)!)).join('*')}   # ${[name.get(c[0].from), ...c.map((e) => name.get(e.to))].join(' -> ')}`);
     });
   }
-  lines.push('', "model <- '", ...[...writeSyntax(m, o.scale).split('\n'), ...extra].map((l) => '  ' + l), "'", '');
+  lines.push('', "model <- '", ...[...writeSyntax(m, o.scale, o.estimator === 'wlsmv').split('\n'), ...extra].map((l) => '  ' + l), "'", '');
   const base = ['model', raw ? 'data = data' : `sample.cov = S, sample.nobs = ${p.data?.kind === 'cov' ? p.data.n : 0}`, 'auto.var = TRUE', 'fixed.x = FALSE'];
   const args = [...base];
   if (o.estimator === 'mlm') args.push('estimator = "MLM"');
+  if (o.estimator === 'wlsmv') {
+    const ord = ordinalNames(p, given).filter((x) => x.ordinal).map((x) => safe.get(x.name)!);
+    // Covariates that covary only with each other are given, as in a probit regression
+    base.splice(base.indexOf('fixed.x = FALSE'), 1, 'fixed.x = TRUE');
+    args.splice(0, args.length, ...base, `ordered = c(${ord.map(q).join(', ')})`, 'estimator = "WLSMV"', 'auto.th = TRUE', 'auto.delta = TRUE', 'int.ov.free = TRUE', 'observed.information = "h1"');
+    lines.push('# observed.information = "h1" gives the usual standard errors, those of Mplus and of lavaan before 0.7');
+  }
   if (o.estimator === 'fiml') args.push('missing = "fiml"', 'int.ov.free = TRUE');
   if (o.likelihood === 'wishart' && o.estimator === 'ml') args.push('likelihood = "wishart"');
   lines.push(`fit <- lavaan(${args.join(',\n              ')})`, 'summary(fit, fit.measures = TRUE, standardized = TRUE, rsquare = TRUE)');
   if (o.bootstrap && raw) {
-    const b = [...base, ...(o.estimator === 'fiml' ? ['missing = "fiml"', 'int.ov.free = TRUE'] : []), 'se = "bootstrap"', `bootstrap = ${o.bootstrap}`];
+    const b = [...(o.estimator === 'wlsmv' ? args.filter((x) => !x.startsWith('observed')) : base), ...(o.estimator === 'fiml' ? ['missing = "fiml"', 'int.ov.free = TRUE'] : []), 'se = "bootstrap"', `bootstrap = ${o.bootstrap}`];
     lines.push('', '# Bootstrap intervals; they differ a little between programs because the random samples do', `set.seed(${o.seed})`, `boot <- lavaan(${b.join(',\n               ')})`, `parameterEstimates(boot, boot.ci.type = "bca.simple", level = ${o.ciLevel}, standardized = TRUE)`);
   }
   if (o.group && raw && m0.edges.some((e) => e.kind === 'load')) {
     const cfa = writeSyntax(measurementPart(m0), 'marker').split('\n').map((l) => '  ' + l);
-    lines.push('', `# Measurement invariance across ${o.group}`, "cfa.model <- '", ...cfa, "'", `inv <- function(equal) cfa(cfa.model, data = data, auto.fix.first = FALSE, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, 'steps <- list(configural = inv(""), metric = inv("loadings"), scalar = inv(c("loadings", "intercepts")), strict = inv(c("loadings", "intercepts", "residuals")))', 'sapply(steps, fitMeasures, c("chisq", "df", "cfi", "rmsea", "srmr", "bic"))');
+    lines.push('', `# Measurement invariance across ${o.group}${o.estimator === 'wlsmv' ? ' (maximum likelihood: the items are taken as continuous here)' : ''}`, "cfa.model <- '", ...cfa, "'", `inv <- function(equal) cfa(cfa.model, data = data, auto.fix.first = FALSE, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, 'steps <- list(configural = inv(""), metric = inv("loadings"), scalar = inv(c("loadings", "intercepts")), strict = inv(c("loadings", "intercepts", "residuals")))', 'sapply(steps, fitMeasures, c("chisq", "df", "cfi", "rmsea", "srmr", "bic"))');
   }
   if (o.group && raw && m0.edges.some((e) => e.kind === 'reg')) {
     // Without labels: in lavaan a label would tie the groups together
     const plain = writeSyntax({ ...m0, defined: [], edges: m0.edges.map(({ label: _l, ...e }) => e) }, 'marker').split('\n').map((l) => '  ' + l);
     const eq = m0.edges.some((e) => e.kind === 'load');
-    lines.push('', `# Do the paths differ across ${o.group}?`, "paths.model <- '", ...plain, "'", `byg <- function(equal) lavaan(paths.model, data = data, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE, int.ov.free = TRUE, auto.var = TRUE, fixed.x = FALSE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, `free <- byg(${eq ? '"loadings"' : '""'})`, `same <- byg(c(${eq ? '"loadings", ' : ''}"regressions"))`, 'lavTestLRT(free, same)', 'standardizedSolution(free)[standardizedSolution(free)$op == "~", ]');
+    lines.push('', `# Do the paths differ across ${o.group}?${o.estimator === 'wlsmv' ? ' (maximum likelihood)' : ''}`, "paths.model <- '", ...plain, "'", `byg <- function(equal) lavaan(paths.model, data = data, group = ${q(o.group)}, group.equal = equal, meanstructure = TRUE, int.ov.free = TRUE, auto.var = TRUE, fixed.x = FALSE${o.estimator === 'fiml' ? ', missing = "fiml"' : ''})`, `free <- byg(${eq ? '"loadings"' : '""'})`, `same <- byg(c(${eq ? '"loadings", ' : ''}"regressions"))`, 'lavTestLRT(free, same)', 'standardizedSolution(free)[standardizedSolution(free)$op == "~", ]');
   }
   lines.push('', '# modindices(fit, sort. = TRUE, maximum.number = 15)', '');
   return lines.join('\n');

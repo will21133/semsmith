@@ -30,7 +30,7 @@ export class Engine {
         else x.fail({ message: r.en, zh: r.zh });
       };
       this.w.onerror = (e) => {
-        for (const x of this.waiting.values()) x.fail({ message: e.message || 'The calculation stopped unexpectedly.' });
+        for (const x of this.waiting.values()) x.fail({ message: `The calculation stopped unexpectedly.${e.message ? ` (${e.message})` : ''}`, zh: `计算意外停止。${e.message ? `（${e.message}）` : ''}` });
         this.stop();
       };
       this.data = undefined;

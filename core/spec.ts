@@ -38,6 +38,10 @@ export interface Spec {
   endo: Set<number>;
   indicators: Set<number>;
   latent: Set<number>;
+  /** Ordinal variables (WLSMV): their residual variance is whatever makes the variance given the covariates 1 */
+  unit?: number[];
+  /** Covariates the moments are conditioned on (WLSMV) */
+  given?: Set<number>;
 }
 
 export interface CompileOptions {

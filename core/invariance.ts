@@ -31,6 +31,8 @@ export interface Invariance {
   differs?: NonInvariant;
   /** Paths between factors were left out: invariance is about measurement */
   pathsIgnored?: boolean;
+  /** WLSMV was chosen, but groups are compared with maximum likelihood */
+  asContinuous?: boolean;
   group: string;
   groups: { value: string; n: number }[];
   steps: InvarianceStep[];
@@ -130,13 +132,15 @@ export function invariance(p: Pick<Project, 'data' | 'options'>, m0: Model, grou
     });
     differs = { level, items: list.sort((a, b) => b.dChisq - a.dChisq).filter((x) => x.p < 0.05).slice(0, 8) };
   }
-  return { group, groups: sample.groups.map((g) => ({ value: g.label, n: g.n })), steps, dropped: sample.dropped, latentMeans, ...(differs ? { differs } : {}), ...(m !== m0 ? { pathsIgnored: true } : {}) };
+  return { group, groups: sample.groups.map((g) => ({ value: g.label, n: g.n })), steps, dropped: sample.dropped, latentMeans, ...(differs ? { differs } : {}), ...(m !== m0 ? { pathsIgnored: true } : {}), ...(p.options.estimator === 'wlsmv' ? { asContinuous: true } : {}) };
 }
 
 /** χ² difference between two nested models fitted to the same rows. */
 export function chisqDifference(a: FitIndices, b: FitIndices): { dChisq: number; dDf: number; p: number | null } {
   const [free, tight] = a.df <= b.df ? [a, b] : [b, a];
   const dDf = tight.df - free.df;
+  // The difference of two adjusted χ² of WLSMV is not a χ² itself
+  if (free.scaled?.shift !== undefined || tight.scaled?.shift !== undefined) return { dChisq: NaN, dDf, p: null };
   if (free.scaled && tight.scaled && dDf > 0) {
     // Satorra & Bentler (2001) scaled difference
     const cd = (tight.scaled.factor * tight.df - free.scaled.factor * free.df) / dDf;

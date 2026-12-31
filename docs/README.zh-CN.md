@@ -1,8 +1,8 @@
 # Semsmith：画图做结构方程模型
 
-给不想写代码的人用的结构方程模型软件。把模型画出来，估计值和拟合指标就直接显示在图上。免费，Mac 和 Windows 都能用。
+给不想写代码的人用的结构方程模型软件。把模型画出来，估计值和拟合指标就直接显示在图上。免费，打开网页就能用，也有 Mac、Windows 和 Linux 版。
 
-[**在线使用**](https://will21133.github.io/semsmith/online/?lang=zh) · [**下载**](https://github.com/will21133/semsmith/releases/latest) · [English](../README.md)
+[**在线使用**](https://will21133.github.io/semsmith/online/?lang=zh) · [**下载**](https://github.com/will21133/semsmith/releases/latest) · [数字是怎么核对的](https://will21133.github.io/zh/checks/) · [English](../README.md)
 
 ![带估计值的路径图、可以放进论文的结果文字、三个模型的比较](images/demo-zh.gif)
 
@@ -14,17 +14,19 @@ Amos 几十年来都是这么做的，但只有 Windows 版，还要按年付费
 2. 勾选一个量表的题目，点“新建潜变量”。每个量表做一次。
 3. 在潜变量之间拖出箭头。
 
+题目只有几个选项，或者只有“是 / 否”？在“估计方法”里选“有序选项（WLSMV）”。它直接按选项来算，不把选项当成连续的分数。
+
 画箭头之前先看测量模型。题目测得不准，路径就没有意义；“结果”页有载荷、信度、AVE 和 HTMT 可以检查。做中介就打开自助法，看间接效应的置信区间。
 
 想知道某个作用是不是对一部分人更强，用“调节和中介”页。它的做法和 SPSS 的 PROCESS 插件相同：交互项、简单斜率和斜率图、Johnson–Neyman 区间，以及有调节的中介和它的指数。
 
 ## 和 lavaan 的数字一致
 
-测试拿经典数据（Holzinger & Swineford 1939、Bollen 的政治民主数据等）在两个程序里各跑一遍：参数和标准误相差不超过 0.0002，χ² 不超过 0.001。[生成参考值的脚本](../tests/fixtures/make_reference.R)就在仓库里，可以自己重跑。还没有直接和 Amos 对过数；Amos 算 χ² 用 N − 1，在“估计方法”里可以选。“调节和中介”页[用 statsmodels 核对过](../tests/fixtures/make_process_reference.py)，没有直接和 PROCESS 对过数。
+测试拿经典数据（Holzinger & Swineford 1939、Bollen 的政治民主数据等）在两个程序里各跑一遍：参数和标准误相差不超过 0.0002，χ² 不超过 0.001。[生成参考值的脚本](../tests/fixtures/make_reference.R)就在仓库里，可以自己重跑。还没有直接和 Amos 对过数；Amos 算 χ² 用 N − 1，在“估计方法”里可以选。有序题目用 lavaan 的 WLSMV 对了 16 个模型，从是非题到混有连续变量和控制变量的都有：估计值和 χ² 至少前四位有效数字相同（[脚本](../tests/fixtures/make_ordinal.R)）。标准误采用传统算法，对应 lavaan 的 `observed.information = "h1"`；lavaan 0.7 默认换了另一种公式，数值可能差几个百分点。没有和 Mplus 对过数。“调节和中介”页[用 statsmodels 核对过](../tests/fixtures/make_process_reference.py)，没有直接和 PROCESS 对过数。
 
 ## 做不了的
 
-PLS-SEM、形成型潜变量、潜变量交互（调节效应用量表得分算，一次一个调节变量）、链式中介加调节、多层模型，以及有序题目的 WLSMV。打不开 `.amw` 文件。JASP 和 jamovi 也是免费的；愿意写几行代码的话，lavaan 几乎什么都能做，Semsmith 可以导出 R 脚本帮你过渡。
+PLS-SEM、形成型潜变量、潜变量交互（调节效应用量表得分算，一次一个调节变量）、链式中介加调节、多层模型。用 WLSMV 时不能做多组比较，也不能做模型间的 χ² 差异检验，有缺失的行不参与计算；这时多组比较改用最大似然法，页面上会写明。打不开 `.amw` 文件。JASP 和 jamovi 也是免费的；愿意写几行代码的话，lavaan 几乎什么都能做，Semsmith 可以导出 R 脚本帮你过渡。
 
 ## 安装
 
@@ -38,7 +40,7 @@ PLS-SEM、形成型潜变量、潜变量交互（调节效应用量表得分算�
 
 ## 常见问题
 
-**李克特量表可以用吗？** 可以，按连续变量处理，和 Amos 一样。偏态明显时请用稳健 ML 或自助法。暂不支持 WLSMV。
+**李克特量表可以用吗？** 可以。五个或更多选项时，像 Amos 那样当连续变量处理是常见做法，偏态明显就用稳健 ML 或自助法。选项更少，或只有“是 / 否”时，请选 WLSMV：最大似然法会低估载荷，这时 Semsmith 会提醒你。
 
 **能打开 .amw 文件吗？** 不能，请重新画一遍，或用语法输入。
 
@@ -47,7 +49,7 @@ PLS-SEM、形成型潜变量、潜变量交互（调节效应用量表得分算�
 
 - **画图或写语法**：左边勾选一个量表的题目，点“新建潜变量”；从一个变量拖到另一个就画出路径。也可以直接写 lavaan 语法，两边同步。
 - **模型**：验证性因子分析（CFA）、二阶因子、路径分析、中介（并行、链式）、完整 SEM、等值约束、自定义参数（如 `ab := a*b`）。
-- **估计方法**：最大似然；稳健 ML（Satorra–Bentler）；FIML（利用有缺失的行）。χ² 可选 N（lavaan、Mplus）或 N − 1（Amos、LISREL）。
+- **估计方法**：最大似然；稳健 ML（Satorra–Bentler）；FIML（利用有缺失的行）；WLSMV（有序题目：多分格相关、阈值、稳健标准误、调整后的 χ²）。χ² 可选 N（lavaan、Mplus）或 N − 1（Amos、LISREL）。
 - **Bootstrap 自助法**：所有参数以及直接、间接、总效应的置信区间。
 - **拟合指标**：χ²、CFI、TLI、RMSEA（90% 区间）、SRMR、GFI、NFI、AIC、BIC。
 - **信度和效度**：Cronbach α、组合信度 CR、AVE、Fornell–Larcker、HTMT。

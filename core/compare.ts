@@ -55,6 +55,8 @@ export interface Compared {
   dAic?: number;
   /** Why a comparison is not possible */
   why?: 'variables' | 'rows';
+  /** WLSMV: neither a χ² difference nor AIC, only the fit indices can be set side by side */
+  indicesOnly?: boolean;
   /** The other model contains this one, so their χ² can be compared */
   nested?: boolean;
 }
@@ -69,7 +71,9 @@ export function compareModels(list: Pick<Compared, 'model' | 'r' | 'error'>[]): 
     if (nest === 'different-variables') return { ...x, why: 'variables' as const };
     if (x.r!.n !== b.r!.n) return { ...x, why: 'rows' as const };
     const d = nest === 'unclear' ? undefined : chisqDifference(b.r!.fit, x.r!.fit);
-    return { ...x, nested: nest !== 'unclear', ...(d && d.dDf ? { diff: d } : {}), dCfi: cfi(x.r!) - cfi(b.r!), dAic: x.r!.fit.aic - b.r!.fit.aic };
+    const [aic, aic0] = [x.r!.fit.aic, b.r!.fit.aic];
+    const only = aic === null || aic0 === null;
+    return { ...x, nested: nest !== 'unclear', ...(only ? { indicesOnly: true } : {}), ...(d && d.dDf && !only ? { diff: d } : {}), dCfi: cfi(x.r!) - cfi(b.r!), ...(only ? {} : { dAic: aic - aic0 }) };
   });
 }
 export { usable as usableResult };

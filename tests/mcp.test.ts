@@ -1,7 +1,7 @@
 // End-to-end: an MCP client works on a project over stdio, as Claude would.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -184,7 +184,7 @@ test('round 1 of user tests: reversed items, filters that stay visible, codes, l
   r = await call('test_invariance', { project: 'Rev', group: 'g' });
   assert.match(r.text, /limited to rows where g = 2/);
   await call('fit_model', { project: 'Rev', filter_column: '' });
-  r = await call('fit_model', { project: 'Rev', estimator: 'WLSMV' });
+  r = await call('fit_model', { project: 'Rev', estimator: 'pls' });
   assert.match(r.text, /mlm \(robust/);
   r = await call('set_model', { project: 'Rev', name: 'arrow', syntax: 'a -> b' });
   assert.match(r.text, /b ~ a/);
@@ -255,4 +255,28 @@ test('moderated mediation through the assistant: columns, factors and means of i
   assert.ok(existsSync((await call('export', { project: 'Mod', kind: 'process-docx' })).data.saved));
   r = await call('moderation', { project: 'Mod', x: 'x', y: 'yy', w: 'w' });
   assert.match(r.text, /No column or factor “yy”/);
+});
+
+test('ordinal items through the assistant: WLSMV, chosen variables, comparison', async () => {
+  const J = JSON.parse(readFileSync(new URL('./fixtures/ordinal.json', import.meta.url), 'utf8'));
+  const d = J.data.five as Record<string, number[]>;
+  const names = Object.keys(d);
+  const file = join(dir, 'likert.csv');
+  writeFileSync(file, [names.join(','), ...d[names[0]].map((_, i) => names.map((n) => d[n][i]).join(','))].join('\n'));
+  await call('create_project', { name: 'Likert' });
+  await call('import_data', { project: 'Likert', path: file });
+  await call('set_model', { project: 'Likert', name: 'Three', syntax: J.cases[0].model });
+  await call('set_model', { project: 'Likert', name: 'One', syntax: `G =~ ${names.join(' + ')}` });
+  const r = (await call('fit_model', { project: 'Likert', model: 'Three', estimator: 'WLSMV' })).data;
+  assert.equal(r.estimator, 'WLSMV');
+  assert.ok(Math.abs(r.fit.chisq - J.cases[0].fit['chisq.scaled']) < 0.001);
+  assert.ok(Math.abs(r.fit.cfi - J.cases[0].fit['cfi.scaled']) < 0.001);
+  assert.equal(r.fit.aic, undefined);
+  assert.equal(Object.keys(r.ordinal).length, names.length);
+  const c = (await call('compare_models', { project: 'Likert', models: ['Three', 'One'] })).text;
+  assert.match(c, /cannot be subtracted/);
+  assert.ok(!/NaN|"aic"|delta_chisq/.test(c));
+  const one = (await call('fit_model', { project: 'Likert', model: 'Three', continuous_variables: ['a1'] })).data;
+  assert.deepEqual(one.treated_as_continuous, ['a1']);
+  assert.match((await call('report', { project: 'Likert', model: 'Three' })).text, /WLSMV/);
 });

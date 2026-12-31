@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { processSchema } from './processSpec.ts';
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.3.0';
 export const FILE_EXT = '.semsmith';
 
 /** An error whose message is meant for the user (English and Chinese). */
@@ -95,8 +95,10 @@ export const modelSchema = z.object({
 export type Model = z.infer<typeof modelSchema>;
 
 export const optionsSchema = z.object({
-  /** ml: normal-theory; mlm: robust standard errors and Satorra–Bentler scaled χ²; fiml: uses incomplete rows */
-  estimator: z.enum(['ml', 'mlm', 'fiml']).default('ml'),
+  /** ml: normal-theory; mlm: robust standard errors and Satorra–Bentler scaled χ²; fiml: uses incomplete rows; wlsmv: ordinal items */
+  estimator: z.enum(['ml', 'mlm', 'fiml', 'wlsmv']).default('ml'),
+  /** WLSMV: variables whose kind was chosen by hand. The others are ordinal when they hold few whole numbers. */
+  measure: z.record(z.string(), z.enum(['ordinal', 'continuous'])).optional(),
   /** normal: N (lavaan, Mplus); wishart: N − 1 (Amos, LISREL, EQS) */
   likelihood: z.enum(['normal', 'wishart']).default('normal'),
   /** How factors get their scale when nothing is fixed. */

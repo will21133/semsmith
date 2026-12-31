@@ -23,7 +23,7 @@ Then ask, for example:
 | `list_projects`, `create_project`, `get_project` | Projects, and every model as lavaan syntax |
 | `import_data`, `import_covariance`, `describe_data`, `reverse_items`, `correct_values` | Excel, CSV, SPSS files; a matrix from a paper; descriptives, correlations, normality, outliers; reverse-worded items; typing errors |
 | `set_model`, `delete_model` | A model from lavaan syntax, drawn as a diagram |
-| `fit_model` | Estimates, fit indices and warnings (ML, robust ML, FIML, bootstrap) |
+| `fit_model` | Estimates, fit indices and warnings (ML, robust ML, FIML, WLSMV for ordinal items, bootstrap) |
 | `effects` | Direct, indirect, specific and total effects with intervals |
 | `modification_indices`, `reliability` | Where the model misfits; α, CR, AVE, HTMT |
 | `compare_models`, `test_invariance`, `compare_paths` | χ² differences, AIC, BIC; invariance across groups; do paths differ between groups |

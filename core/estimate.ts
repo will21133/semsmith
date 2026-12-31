@@ -5,6 +5,8 @@ import type { Element, Spec } from './spec.ts';
 import type { GroupSample, Sample } from './sample.ts';
 
 export interface GroupState {
+  /** The symmetric arrows, with the residual variances that follow from the rest of the model filled in. */
+  S: Mat;
   /** (I − A)⁻¹ */
   B: Mat;
   /** Implied covariances of all variables. */
@@ -53,12 +55,38 @@ export function implied(spec: Spec, theta: ArrayLike<number>, g: number): GroupS
   for (let i = 0; i < t; i++) I.a[i * t + i] += 1;
   const B = inverse(I);
   if (!B) return null;
+  if (spec.unit?.length && !fillUnit(spec, B, S)) return null;
   const full = mul(mul(B, S), transpose(B));
   const Sigma = mat(p, p);
   for (let i = 0; i < p; i++) for (let j = 0; j < p; j++) Sigma.a[i * p + j] = (full.a[i * t + j] + full.a[j * t + i]) / 2;
   const meanAll = matVec(B, m);
-  return { B, full, Sigma, mu: meanAll.slice(0, p), meanAll };
+  return { S, B, full, Sigma, mu: meanAll.slice(0, p), meanAll };
 }
+
+/** Residual variances of ordinal variables: they make the variance of each latent response, given the covariates, 1. */
+function fillUnit(spec: Spec, B: Mat, S: Mat): boolean {
+  const { t } = spec;
+  const u = spec.unit!;
+  const C = clone(S);
+  for (const i of [...u, ...spec.given!]) C.a[i * t + i] = 0;
+  for (const i of spec.given!) for (let j = 0; j < t; j++) C.a[i * t + j] = C.a[j * t + i] = 0;
+  const need = u.map((i) => {
+    let v = 1;
+    for (let a = 0; a < t; a++) { const b = B.a[i * t + a]; if (b) for (let c = 0; c < t; c++) v -= b * C.a[a * t + c] * B.a[i * t + c]; }
+    return v;
+  });
+  const k = u.length;
+  const M = mat(k, k);
+  let plain = true;
+  for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) { M.a[a * k + b] = B.a[u[a] * t + u[b]] ** 2; if (a !== b && M.a[a * k + b]) plain = false; }
+  const inv = plain ? null : inverse(M);
+  if (!plain && !inv) return false;
+  u.forEach((i, a) => (S.a[i * t + i] = inv ? need.reduce((s, v, b) => s + inv.a[a * k + b] * v, 0) : need[a] / M.a[a * k + a]));
+  return true;
+}
+
+/** Value of an element: a free parameter, a fixed value, or a residual variance that follows from the rest. */
+export const valueOf = (spec: Spec, e: Element, theta: ArrayLike<number>, st: GroupState): number => (e.par >= 0 ? theta[e.par] : e.mat === 'S' && e.i === e.j && spec.unit?.includes(e.i) ? st.S.a[e.i * spec.t + e.i] : e.value);
 
 /** Multiplier of a group: N for normal likelihood, N − 1 for the Wishart convention. */
 export const weight = (g: GroupSample, wishart: boolean) => (wishart ? g.n - 1 : g.n);
@@ -129,7 +157,7 @@ function pieceOf(st: GroupState, g: GroupSample, p: number, means: boolean, wish
 }
 
 /** ∂Σ for an element is w (u vᵀ + v uᵀ); u is a column of B, v of B or of the implied covariances. */
-const isHalf = (e: Element) => (e.mat === 'S' && e.i === e.j ? 0.5 : 1);
+export const isHalf = (e: Element) => (e.mat === 'S' && e.i === e.j ? 0.5 : 1);
 
 /** Gradient for a list of elements (each as if it were its own parameter). */
 function elementGradient(els: Element[], st: GroupState, pc: Piece, p: number, t: number): Float64Array {
@@ -363,7 +391,7 @@ export function startValues(spec: Spec, sample: Sample): Float64Array {
 
 // ---------- Fitting ----------
 
-function solveStep(info: Mat, g: Float64Array): Float64Array {
+export function solveStep(info: Mat, g: Float64Array): Float64Array {
   const q = info.r;
   // Scale to unit diagonal, then add the smallest ridge that makes the system positive definite
   const s = new Float64Array(q);
@@ -470,7 +498,7 @@ export function fit(spec: Spec, sample: Sample, o: FitOptions = {}): FitResult |
 }
 
 /** Parameters behind a (numerically) singular information matrix. */
-function singular(info: Mat): number[] {
+export function singular(info: Mat): number[] {
   const q = info.r;
   if (!q) return [];
   const s = new Float64Array(q);

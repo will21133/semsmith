@@ -30,7 +30,7 @@ export function createMcpServer(store: Store): McpServer {
     {
       instructions: `Semsmith does structural equation modelling like Amos or lavaan: confirmatory factor analysis (CFA), path analysis, mediation, full SEM, model comparison and measurement invariance.
 Flow: create_project or list_projects → import_data (a .csv, .xlsx or SPSS .sav file the user names) or import_covariance → describe_data → set_model with lavaan syntax → fit_model → modification_indices, effects, reliability, compare_models, test_invariance, moderation as needed → report or export. The user sees the same project, diagram and numbers in the Semsmith app.
-Model syntax (lavaan; put names with spaces in double quotes): "F =~ x1 + x2 + x3" factor measured by items; "Y ~ X + M" regression; "x1 ~~ x2" (residual) covariance; "a*X" labels a path, equal labels make paths equal; "1*x" fixes; "ab := a*b" defines a parameter. Semsmith fixes the first loading of each factor at 1, estimates residual variances, and lets exogenous variables covary, so do not write those. Residuals of final outcomes are not correlated unless you write it (lavaan's sem() would add it). Intercepts, thresholds, interactions (x:z) and formative factors are not supported in models; for moderation and moderated mediation use the tool moderation, which works with scale scores.
+Model syntax (lavaan; put names with spaces in double quotes): "F =~ x1 + x2 + x3" factor measured by items; "Y ~ X + M" regression; "x1 ~~ x2" (residual) covariance; "a*X" labels a path, equal labels make paths equal; "1*x" fixes; "ab := a*b" defines a parameter. Semsmith fixes the first loading of each factor at 1, estimates residual variances, and lets exogenous variables covary, so do not write those. Residuals of final outcomes are not correlated unless you write it (lavaan's sem() would add it). Likert items with fewer than five categories, yes/no answers or strongly skewed answers: estimator wlsmv, which finds thresholds itself; with five or more roughly symmetric categories ML is common practice as well. Intercepts, thresholds, interactions (x:z) and formative factors are not supported in models; for moderation and moderated mediation use the tool moderation, which works with scale scores.
 Good practice: check the measurement model (CFA) before structural paths; report χ², df, CFI, TLI, RMSEA with its interval and SRMR, never one index alone; do not chase modification indices without theory, and tell the user when a model was changed after seeing the data; use bootstrap intervals (2000–5000) for indirect effects; results do not prove causality. If the solution did not converge, is not identified or has negative variances, say so and do not interpret it.
 Only summary statistics are returned, never the rows of the data.`,
     },
@@ -87,7 +87,9 @@ Only summary statistics are returned, never the rows of the data.`,
     if (clash.length) throw new UserError(`${clash.join(', ')}: a factor cannot have the same name as a column of the data. Rename the factor.`);
   };
   const optionShape = {
-    estimator: z.string().max(20).optional().describe('ml: maximum likelihood (default). mlm: robust standard errors and Satorra–Bentler χ² for non-normal data, complete rows only. fiml: ML that uses rows with missing values'),
+    estimator: z.string().max(20).optional().describe('ml: maximum likelihood (default). mlm: robust standard errors and Satorra–Bentler χ² for non-normal data, complete rows only. fiml: ML that uses rows with missing values. wlsmv: for ordinal answers (Likert items with few categories, yes/no): polychoric correlations, robust standard errors, adjusted χ²; complete rows only'),
+    ordinal_variables: z.array(z.string()).max(300).optional().describe('wlsmv only: measured variables to treat as ordinal. By default those with at most 10 different whole numbers are. Predictors without incoming arrows always enter as numbers'),
+    continuous_variables: z.array(z.string()).max(300).optional().describe('wlsmv only: measured variables to treat as continuous although they have few values'),
     bootstrap: z.number().int().min(0).max(20000).optional().describe('Bootstrap resamples for confidence intervals, e.g. 2000 or 5000; 0 = none. Recommended for indirect effects'),
     ci_level: z.number().min(0.5).max(0.999).optional().describe('Confidence level, default 0.95'),
     chisq_convention: z.enum(['normal', 'wishart']).optional().describe('normal: N as in lavaan and Mplus (default); wishart: N − 1 as in Amos and LISREL'),
@@ -95,14 +97,21 @@ Only summary statistics are returned, never the rows of the data.`,
     filter_value: z.union([z.string(), z.number()]).optional(),
     leave_out_rows: z.array(z.number().int().min(1)).max(1000).optional().describe('Row numbers of the data (from 1, header not counted) to leave out, for a reason the person has given; [] uses all rows again'),
   };
-  type Opt = { estimator?: string; bootstrap?: number; ci_level?: number; chisq_convention?: Options['likelihood']; filter_column?: string; filter_value?: string | number; leave_out_rows?: number[] };
+  type Opt = { estimator?: string; ordinal_variables?: string[]; continuous_variables?: string[]; bootstrap?: number; ci_level?: number; chisq_convention?: Options['likelihood']; filter_column?: string; filter_value?: string | number; leave_out_rows?: number[] };
   const withOptions = (p: Project, a: Opt): Options => {
     const o: Options = { ...p.options };
     if (a.estimator) {
       const e = a.estimator.trim().toLowerCase();
-      const known: Record<string, Options['estimator']> = { ml: 'ml', mlm: 'mlm', robust: 'mlm', mlr: 'mlm', sb: 'mlm', 'satorra-bentler': 'mlm', fiml: 'fiml' };
-      if (!known[e]) throw new UserError(`Estimator “${a.estimator}” is not available. Use ml, mlm (robust, Satorra–Bentler) or fiml (rows with missing values). WLSMV and other estimators for ordinal data are not implemented.`);
+      const known: Record<string, Options['estimator']> = { ml: 'ml', mlm: 'mlm', robust: 'mlm', mlr: 'mlm', sb: 'mlm', 'satorra-bentler': 'mlm', fiml: 'fiml', wlsmv: 'wlsmv', dwls: 'wlsmv', wls: 'wlsmv', ordinal: 'wlsmv', categorical: 'wlsmv' };
+      if (!known[e]) throw new UserError(`Estimator “${a.estimator}” is not available. Use ml, mlm (robust, Satorra–Bentler), fiml (rows with missing values) or wlsmv (ordinal items).`);
       o.estimator = known[e];
+    }
+    for (const [list, kind] of [[a.ordinal_variables, 'ordinal'], [a.continuous_variables, 'continuous']] as const) {
+      if (!list) continue;
+      const all = variables(p);
+      const bad = list.find((v) => !all.includes(v));
+      if (bad) throw new UserError(`No variable “${bad}”.${close(bad, all).length ? ` Did you mean ${close(bad, all).join(', ')}?` : ''}`);
+      o.measure = { ...o.measure, ...Object.fromEntries(list.map((v) => [v, kind])) };
     }
     if (a.bootstrap !== undefined) o.bootstrap = a.bootstrap;
     if (a.ci_level !== undefined) o.ciLevel = a.ci_level;
@@ -152,8 +161,8 @@ Only summary statistics are returned, never the rows of the data.`,
   const usable = (r: Result) => r.converged && !r.notes.some((n) => n.level === 'error');
   const notesOf = (r: Result) => r.notes.map((n) => `${n.level === 'info' ? 'note' : n.level}: ${n.en}`);
   const fitOut = (r: Result) => {
-    const f = r.fit;
-    const s = f.scaled;
+    const s = r.fit.scaled;
+    const f = s?.shift !== undefined ? { ...r.fit, ...s } : r.fit;
     return {
       n: f.n,
       free_parameters: f.q,
@@ -165,10 +174,9 @@ Only summary statistics are returned, never the rows of the data.`,
       rmsea: r3(f.rmsea),
       rmsea_90ci: f.rmseaLo === null ? null : [r3(f.rmseaLo), r3(f.rmseaHi)],
       srmr: r3(f.srmr),
-      ...(s ? { robust: { sb_chisq: r3(s.chisq), scaling_factor: r3(s.factor), p: rp(s.p), cfi: r3(s.cfi), tli: r3(s.tli), rmsea: r3(s.rmsea), rmsea_90ci: [r3(s.rmseaLo), r3(s.rmseaHi)] } } : {}),
-      aic: r3(f.aic, 1),
-      bic: r3(f.bic, 1),
-      common_cutoffs: verdicts(f).map((v) => `${v.key === 'chisqDf' ? 'χ²/df' : v.key.toUpperCase()} ${r3(v.value)}: ${v.level === 'good' ? 'good' : v.level === 'ok' ? 'acceptable' : 'below the usual cut-off'} (good / acceptable: ${v.rule})`),
+      ...(s?.shift !== undefined ? { note: 'WLSMV: chisq, p, cfi, tli and rmsea are the mean- and variance-adjusted ones, the values to report. There is no AIC or BIC, and χ² of two models cannot be subtracted' } : s ? { robust: { sb_chisq: r3(s.chisq), scaling_factor: r3(s.factor), p: rp(s.p), cfi: r3(s.cfi), tli: r3(s.tli), rmsea: r3(s.rmsea), rmsea_90ci: [r3(s.rmseaLo), r3(s.rmseaHi)] } } : {}),
+      ...(f.aic !== null ? { aic: r3(f.aic, 1), bic: r3(f.bic, 1) } : {}),
+      common_cutoffs: verdicts(r.fit).map((v) => `${v.key === 'chisqDf' ? 'χ²/df' : v.key.toUpperCase()} ${r3(v.value)}: ${v.level === 'good' ? 'good' : v.level === 'ok' ? 'acceptable' : 'below the usual cut-off'} (good / acceptable: ${v.rule})`),
     };
   };
   const ci = (e: { lo: number | null; hi: number | null; boot?: { lo: number; hi: number } }) => (e.boot ? [r3(e.boot.lo), r3(e.boot.hi)] : e.lo === null ? null : [r3(e.lo), r3(e.hi)]);
@@ -455,7 +463,8 @@ Only summary statistics are returned, never the rows of the data.`,
       return {
         model: m.name,
         ...limited(r),
-        estimator: r.estimator === 'mlm' ? 'robust ML (Satorra–Bentler)' : r.estimator === 'fiml' ? 'FIML' : 'ML',
+        estimator: r.estimator === 'mlm' ? 'robust ML (Satorra–Bentler)' : r.estimator === 'fiml' ? 'FIML' : r.estimator === 'wlsmv' ? 'WLSMV' : 'ML',
+        ...(r.ordinal ? { ordinal: Object.fromEntries(r.ordinal.variables.map((v) => [v.name, `${v.categories.length} categories`])), ...(r.ordinal.continuous.length ? { treated_as_continuous: r.ordinal.continuous } : {}), ...(r.ordinal.covariates.length ? { covariates: r.ordinal.covariates } : {}) } : {}),
         usable: usable(r),
         ...(r.notes.length ? { notes: notesOf(r) } : {}),
         rows_dropped: r.dropped || undefined,
@@ -563,7 +572,7 @@ Only summary statistics are returned, never the rows of the data.`,
         ...limited(base.r),
         ...(p.options.estimator === 'mlm' ? { chisq_is: 'Satorra–Bentler scaled; differences use the scaled difference test (2001)' } : {}),
         ...(failed.length ? { not_estimated: failed } : {}),
-        models: rs.map(({ m, r }) => ({ model: m.name, usable: usable(r), n: r.n, chisq: r3(r.fit.scaled?.chisq ?? r.fit.chisq), df: r.fit.df, p: rp(r.fit.scaled?.p ?? r.fit.p), cfi: r3(r.fit.scaled?.cfi ?? r.fit.cfi), tli: r3(r.fit.scaled?.tli ?? r.fit.tli), rmsea: r3(r.fit.scaled?.rmsea ?? r.fit.rmsea), srmr: r3(r.fit.srmr), aic: r3(r.fit.aic, 1), bic: r3(r.fit.bic, 1) })),
+        models: rs.map(({ m, r }) => ({ model: m.name, usable: usable(r), n: r.n, chisq: r3(r.fit.scaled?.chisq ?? r.fit.chisq), df: r.fit.df, p: rp(r.fit.scaled?.p ?? r.fit.p), cfi: r3(r.fit.scaled?.cfi ?? r.fit.cfi), tli: r3(r.fit.scaled?.tli ?? r.fit.tli), rmsea: r3(r.fit.scaled?.rmsea ?? r.fit.rmsea), srmr: r3(r.fit.srmr), ...(r.fit.aic !== null ? { aic: r3(r.fit.aic, 1), bic: r3(r.fit.bic, 1) } : {}) })),
         reading: compareText(compareModels(rs.map(({ m, r }) => ({ model: m, r }))), 'en'),
         [`compared_with_${base.m.name}`]: rs.slice(1).map(({ m, r }) => {
           const nest = nesting(base.m, m);
@@ -571,9 +580,10 @@ Only summary statistics are returned, never the rows of the data.`,
           if (r.n !== base.r.n) return { model: m.name, note: 'Different numbers of rows used: not comparable.' };
           const nested = nest !== 'unclear';
           const d = chisqDifference(base.r.fit, r.fit);
+          if (r.fit.aic === null || r.fit.bic === null || base.r.fit.aic === null || base.r.fit.bic === null) return { model: m.name, delta_cfi: r3((r.fit.scaled?.cfi ?? 1) - (base.r.fit.scaled?.cfi ?? 1)), delta_rmsea: r3((r.fit.scaled?.rmsea ?? 0) - (base.r.fit.scaled?.rmsea ?? 0)), note: 'WLSMV: no AIC or BIC, and the adjusted χ² values cannot be subtracted. Compare CFI, RMSEA and SRMR.' };
           return { model: m.name, delta_aic: r3(r.fit.aic - base.r.fit.aic, 1), delta_bic: r3(r.fit.bic - base.r.fit.bic, 1), ...(d.dDf > 0 && nested ? { delta_chisq: r3(d.dChisq), delta_df: d.dDf, p: rp(d.p), reading: d.p === null ? 'the difference test is not available' : d.p < 0.05 ? `the model with fewer degrees of freedom (${r.fit.df < base.r.fit.df ? m.name : base.m.name}) fits significantly better` : `the simpler model (${r.fit.df > base.r.fit.df ? m.name : base.m.name}) does not fit significantly worse` } : { note: nested ? 'Same degrees of freedom: compare AIC and BIC.' : 'Not clearly nested (neither contains all arrows of the other): compare AIC and BIC, not Δχ².' }) };
         }),
-        note: 'Lower AIC and BIC are better. Models with the same df and fit may be statistically equivalent; theory has to decide.',
+        note: `${base.r.fit.aic === null ? '' : 'Lower AIC and BIC are better. '}Models with the same df and fit may be statistically equivalent; theory has to decide.`,
       };
     }),
   );
@@ -594,6 +604,7 @@ Only summary statistics are returned, never the rows of the data.`,
         model: m.name,
         ...(p.options.filter ? { only_rows_where: `${p.options.filter.column} = ${filterLabel(p.data, p.options.filter)} (a saved filter)` } : {}),
         ...(v.pathsIgnored ? { note: 'This model has paths between factors; they were ignored and all factors were left free to covary, so the results are those of the measurement model.' } : {}),
+        ...(v.asContinuous ? { method: 'maximum likelihood; the items are taken as continuous, because WLSMV does not compare groups here' } : {}),
         groups: v.groups,
         rows_dropped: v.dropped || undefined,
         steps: v.steps.map((s) => ({ level: names[s.level], converged: s.converged, chisq: r3(s.fit.chisq), df: s.fit.df, cfi: r3(s.fit.cfi), rmsea: r3(s.fit.rmsea), srmr: r3(s.fit.srmr), ...(s.dDf !== undefined ? { delta_chisq: r3(s.dChisq), delta_df: s.dDf, p: rp(s.dP), delta_cfi: r3(s.dCfi), delta_rmsea: r3(s.dRmsea), holds: s.holds } : {}) })),
@@ -619,6 +630,7 @@ Only summary statistics are returned, never the rows of the data.`,
       const v = comparePaths(p, m, group, values);
       return {
         model: m.name,
+        ...(v.asContinuous ? { method: 'maximum likelihood; the items are taken as continuous, because WLSMV does not compare groups here' } : {}),
         groups: v.groups,
         rows_dropped: v.dropped || undefined,
         fit_with_paths_free: { chisq: r3(v.base.chisq), df: v.base.df, cfi: r3(v.base.cfi), rmsea: r3(v.base.rmsea) },
